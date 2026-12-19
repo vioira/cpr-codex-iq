@@ -134,7 +134,7 @@ jobs:
           retention-days: 2
 
   packages:
-    name: Verify all six packages
+    name: Verify packages and run host tests
     needs: [cli, native, page]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -152,6 +152,27 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           echo '### 安装包 SHA-256' >> "$GITHUB_STEP_SUMMARY"
           sed 's/^/    /' dist/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare the browser test
+        run: |
+          npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+          command -v google-chrome
+          if ! fc-list :lang=zh | grep -q .; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          fi
+      - name: Install the bundle into codex-proxy-rs and test in Chrome
+        run: bash tests/run-host.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ui-screenshots
+          path: artifacts/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codex-iq-packages

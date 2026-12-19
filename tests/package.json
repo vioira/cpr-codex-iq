@@ -1,0 +1,10 @@
+{
+  "name": "cpr-codex-iq-integration",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}
