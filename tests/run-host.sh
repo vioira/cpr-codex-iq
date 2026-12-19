@@ -13,9 +13,14 @@ host_pid=''
 cleanup() {
   if [[ -n "$host_pid" ]]; then kill "$host_pid" || true; fi
   if [[ -n "$mock_pid" ]]; then kill "$mock_pid" || true; fi
+  if [[ -n "$host_pid" ]]; then wait "$host_pid" || true; fi
+  if [[ -n "$mock_pid" ]]; then wait "$mock_pid" || true; fi
   if [[ -n "$redis_id" ]]; then docker rm --force "$redis_id" >/dev/null; fi
   if [[ -n "$postgres_id" ]]; then docker rm --force "$postgres_id" >/dev/null; fi
-  rm -rf "$work"
+  # 发行包的 plugins/official 是 0555，普通用户无法直接删除它的内容。
+  # 宿主退出后只恢复本次 mktemp 目录的所有者权限。
+  chmod -R u+rwX "$work"
+  rm -rf -- "$work"
 }
 trap cleanup EXIT
 trap 'echo "::error::测试宿主启动或验收失败，脚本第 $LINENO 行"' ERR

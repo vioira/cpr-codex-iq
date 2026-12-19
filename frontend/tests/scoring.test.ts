@@ -31,6 +31,14 @@ test('内置参考库可独立评分，结论取自采样内容', () => {
   assert.equal(assessment.result?.used_outputs, 3)
 })
 
+test('参考库不能可靠归因的规则数列会被拒判', () => {
+  const outputs = [309, 321, 337].map((n, index) =>
+    Array.from({ length: n }, (_, i) => ((i * 157 + index * 13) % 355) + 1).join(','))
+  const assessment = scoreSamples(report(outputs), JSON.parse(rawBank))
+  assert.equal(assessment.label, '无法确定')
+  assert.ok(!assessment.result?.accepted_model)
+})
+
 test('轮次或数值不足时避免归因', () => {
   for (const texts of [
     samples.slice(0, 2),

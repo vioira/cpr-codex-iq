@@ -162,7 +162,7 @@ watch(() => desk.pending.map(j => j.id).join(','), () => {
           全部记录 <ChevronRight :size="14" aria-hidden="true" />
         </ZButton>
       </header>
-      <ZEmpty v-if="!latest.length" :icon="History" title="还没有测试记录" description="完成后可查看评分、用量与原始回答" surface="none" size="small" class="min-h-32 flex-1" />
+      <ZEmpty v-if="!latest.length" :icon="History" title="还没有测试记录" description="完成后可查看评分、用量与原始回答" surface="none" size="small" class="min-h-32 flex-1 content-center" />
       <div v-else class="flex flex-col">
         <button
           v-for="job in latest" :key="job.id" type="button"

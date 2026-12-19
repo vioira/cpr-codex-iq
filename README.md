@@ -4,6 +4,10 @@
 
 适用于 [codex-proxy-rs](https://github.com/zyycn/codex-proxy-rs) 的独立插件。直接在管理台挑选题目、客户端密钥、模型、推理强度与账号，按选中顺序执行。可在不同页面或浏览器继续查看同一实例的进度。
 
+![官方管理台中的测评页，使用模拟账号和测试数据](docs/desktop.png)
+
+图中使用模拟账号和回答。每次成功构建还提供深色模式、手机布局、批量确认和各类结果详情的截图。
+
 ## 下载和安装
 
 1. 登录 GitHub，打开 [Build plugin](https://github.com/vioira/cpr-codex-iq/actions/workflows/build.yml)，选择最近成功的 `main` 构建，在 **Artifacts** 中下载 **codex-iq-packages**。

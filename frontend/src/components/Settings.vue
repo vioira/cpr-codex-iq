@@ -111,4 +111,20 @@ async function onFile() {
     gap: 12px;
   }
 }
+
+@media (max-width: 500px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  /* 宿主移动端默认在左侧显示悬浮菜单，给标签留出操作空间。 */
+  .control {
+    grid-template-columns: 94px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  .control > span {
+    text-align: right;
+  }
+}
 </style>

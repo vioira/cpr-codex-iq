@@ -5,9 +5,7 @@ import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 
 const models = ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.3-codex']
-const samples = process.env.IQ_TEST_SAMPLES
-  ? readFileSync(process.env.IQ_TEST_SAMPLES, 'utf8').split('\n').filter(Boolean).slice(0, 3).map(row => JSON.parse(row).text)
-  : []
+const samples = JSON.parse(readFileSync(new URL('../frontend/tests/modeltrace-sample.json', import.meta.url), 'utf8'))
 let running = 0
 const log = []
 const config = { delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0 }
@@ -25,7 +23,7 @@ function answer(text, name) {
   }
   const count = Number(text.match(/(\d+) 个 1 到 355/)?.[1]) || 0
   const index = [309, 321, 337].indexOf(count)
-  return ['fingerprint', samples[index] || Array.from({length: count}, (_,i) => ((i * 157 + index * 13) % 355) + 1).join(',')]
+  return ['fingerprint', samples[index] || '无效采样数量']
 }
 
 const server = createServer(async (req, res) => {

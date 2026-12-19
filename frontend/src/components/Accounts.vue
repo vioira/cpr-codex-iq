@@ -24,6 +24,10 @@ const remaining = computed(() => Math.max(0, desk.capacity - count.value))
 const list = ref<HTMLElement>()
 const checked = computed(() => available.value.filter(id => selected.value.has(id)).length)
 const allChecked = computed(() => checked.value > 0 && checked.value === available.value.length)
+const atLimit = computed(() => !remaining.value && checked.value > 0 && !allChecked.value)
+const bulkLabel = computed(() => atLimit.value
+  ? `取消勾选 (${checked.value})`
+  : `${search.value ? '全选匹配' : '全选可用'} (${available.value.length})`)
 watch([
   search,
   chosenOnly,
@@ -139,14 +143,14 @@ async function submit() {
         重新加载
       </ZButton>
     </div>
-    <ZEmpty v-else-if="!desk.accounts.length" :icon="Users" title="没有 OpenAI 账号" description="请先在账号管理中添加账号，然后刷新" class="flex-1" />
+    <ZEmpty v-else-if="!desk.accounts.length" :icon="Users" title="没有 OpenAI 账号" description="请先在账号管理中添加账号，然后刷新" class="flex-1 content-center" />
     <template v-else>
       <div class="flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-z bg-z-fill-tertiary px-3 py-1 text-z-sm font-emphasis text-z-text-secondary">
         <ZCheckbox
           :model-value="allChecked" :indeterminate="checked > 0 && !allChecked"
           :disabled="submitting || !available.length || (!checked && count >= desk.capacity)"
-          :label="`${search ? '全选匹配' : '全选可用'} (${available.length})`"
-          @update:model-value="toggle(available, $event)"
+          :label="bulkLabel"
+          @update:model-value="toggle(available, $event && !atLimit)"
         />
         <button
           type="button" class="min-h-7 hover:text-z-primary-text disabled:text-z-text-tertiary"
@@ -155,9 +159,17 @@ async function submit() {
           {{ chosenOnly ? '显示全部' : '只看已选' }}
         </button>
       </div>
-      <ZEmpty v-if="!visible.length" class="min-h-40 flex-1" title="没有匹配的账号" description="换个关键词或清除搜索条件" surface="none" size="small" />
+      <ZEmpty v-if="!visible.length" class="min-h-40 flex-1 content-center" title="没有匹配的账号" description="换个关键词或清除搜索条件" surface="none" size="small" />
       <p v-if="available.length - checked > remaining" class="pt-2 text-z-sm text-z-text-secondary">
-        按当前顺序最多还能选择 {{ remaining }} 个账号，其他已勾选的账号将保留
+        <template v-if="remaining">
+          全选将按当前顺序再勾选 {{ remaining }} 个账号，保留先前选择
+        </template>
+        <template v-else-if="desk.capacity">
+          已达到队列上限，取消部分勾选后可更换账号
+        </template>
+        <template v-else>
+          队列已满，等有账号完成后即可继续选择
+        </template>
       </p>
       <div v-if="visible.length" ref="list" class="account-list cp-scrollbar my-1 overflow-y-auto overscroll-contain" role="group" aria-label="账号列表">
         <ZCheckbox
