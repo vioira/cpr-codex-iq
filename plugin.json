@@ -1,0 +1,41 @@
+{
+  "manifestVersion": 2,
+  "publisher": "cpr",
+  "name": "codex-iq",
+  "displayName": "Codex 账号测评",
+  "version": "1.0.0",
+  "description": "逐个测试 Codex 账号的推理、模型指纹、SVG 绘图与视觉拼图表现",
+  "license": "Apache-2.0",
+  "engines": { "codex-proxy-rs": ">=3.67.0, <4.0.0" },
+  "runtime": "trustedProcess",
+  "main": "bin/cpr-codex-iq",
+  "icon": "assets/icon.svg",
+  "contributes": {
+    "management": { "version": 2 },
+    "maintenance": {}
+  },
+  "configurationSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "resources": {
+    "assets/icon.svg": "image/svg+xml",
+    "assets/ModelTrace-LICENSE": "text/plain",
+    "LICENSE": "text/plain",
+    "NOTICE": "text/plain",
+    "web/index.html": "text/html",
+    "web/app.js": "text/javascript",
+    "web/app.css": "text/css"
+  },
+  "state": [
+    {
+      "namespace": "evaluation",
+      "schemaVersion": 1,
+      "schema": { "type": "object" },
+      "maximumRecords": 102,
+      "maximumBytes": 16777216,
+      "maximumValueBytes": 262144
+    }
+  ]
+}

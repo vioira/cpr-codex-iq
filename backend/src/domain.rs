@@ -1,0 +1,303 @@
+//! 持久队列的状态转换、账号独占和有限历史
+
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashSet, VecDeque},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const MAX_PENDING: usize = 100;
+pub const HISTORY: usize = 100;
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Question {
+    Candy,
+    Fingerprint,
+    Pelican,
+    Pompeii,
+}
+
+impl Question {
+    pub fn calls(self) -> usize {
+        if self == Self::Fingerprint { 3 } else { 1 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    #[default]
+    Auto,
+    None,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+    Ultra,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Spec {
+    pub client_key_id: String,
+    pub model: String,
+    pub effort: Effort,
+    pub question: Question,
+    #[serde(default)]
+    pub rp040: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Submission {
+    pub nonce: String,
+    pub spec: Spec,
+    pub account_ids: Vec<String>,
+}
+
+pub fn identifier(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 160 && id.trim() == id && !id.contains(char::is_control)
+}
+
+impl Submission {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.nonce.len() < 8
+            || self.nonce.len() > 64
+            || !self
+                .nonce
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !identifier(&self.spec.client_key_id)
+            || !identifier(&self.spec.model)
+        {
+            return Err("请检查客户端密钥、模型与任务标识");
+        }
+        if self.spec.rp040 && self.spec.question != Question::Pompeii {
+            return Err("只有庞贝题可以选择 RP040");
+        }
+        if self.account_ids.is_empty() || self.account_ids.len() > MAX_PENDING {
+            return Err("每次请选择 1 至 100 个账号");
+        }
+        let mut ids = HashSet::new();
+        if self
+            .account_ids
+            .iter()
+            .any(|id| !identifier(id) || !ids.insert(id))
+        {
+            return Err("账号标识为空、过长或重复");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Queued,
+    Running,
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tokens {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub reasoning: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: u64,
+    pub batch: u64,
+    pub account: Account,
+    pub spec: Spec,
+    pub status: Status,
+    pub created_at: u64,
+    pub started_at: Option<u64>,
+    pub finished_at: Option<u64>,
+    pub summary: String,
+    pub tokens: Tokens,
+    pub observed_model: Option<String>,
+    pub slot: Option<u8>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ledger {
+    pub sequence: u64,
+    pub paused: bool,
+    pub pending: VecDeque<Job>,
+    pub history: VecDeque<Job>,
+    pub preferences: Option<Spec>,
+    // 即使刚完成的结果已被清理，网络重发也不能触发第二轮计费
+    pub receipts: VecDeque<(String, u64)>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Pause,
+    Resume,
+    Cancel { id: u64 },
+    CancelBatch { batch: u64 },
+    CancelAll,
+}
+
+impl Ledger {
+    pub fn receipt(&self, nonce: &str) -> Option<u64> {
+        self.receipts
+            .iter()
+            .find(|(key, _)| key == nonce)
+            .map(|r| r.1)
+    }
+
+    pub fn enqueue(
+        &mut self,
+        request: Submission,
+        accounts: Vec<Account>,
+    ) -> Result<u64, &'static str> {
+        if let Some(batch) = self.receipt(&request.nonce) {
+            return Ok(batch);
+        }
+        if accounts.len() + self.pending.len() > MAX_PENDING {
+            return Err("队列最多容纳 100 个账号，请等待部分测试完成");
+        }
+        if self
+            .pending
+            .iter()
+            .any(|job| request.account_ids.contains(&job.account.id))
+        {
+            return Err("所选账号已在排队或测试中，本批未加入，请刷新后重新选择");
+        }
+        let batch = self.sequence + 1;
+        let created_at = now_ms();
+        self.preferences = Some(request.spec.clone());
+        for account in accounts {
+            self.sequence += 1;
+            self.pending.push_back(Job {
+                id: self.sequence,
+                batch,
+                account,
+                spec: request.spec.clone(),
+                status: Status::Queued,
+                created_at,
+                started_at: None,
+                finished_at: None,
+                summary: String::new(),
+                observed_model: None,
+                tokens: Tokens::default(),
+                slot: None,
+            });
+        }
+        self.receipts.push_front((request.nonce, batch));
+        self.receipts.truncate(128);
+        Ok(batch)
+    }
+
+    pub fn first(&self) -> Option<&Job> {
+        self.pending.front().filter(|j| j.status != Status::Queued)
+    }
+
+    pub fn start(&mut self) -> Option<Job> {
+        if self.paused || self.first().is_some() {
+            return None;
+        }
+        let job = self.pending.front_mut()?;
+        job.started_at = Some(now_ms());
+        job.status = Status::Running;
+        Some(job.clone())
+    }
+
+    pub fn finish(&mut self, job: Job) {
+        self.pending.pop_front();
+        self.archive(job);
+        if self.pending.is_empty() {
+            self.paused = false;
+        }
+    }
+
+    pub fn interrupt(&mut self) {
+        if let Some(mut job) = self.first().cloned() {
+            job.status = Status::Interrupted;
+            job.summary = "上次执行中断，未自动重试".to_owned();
+            job.finished_at = Some(now_ms());
+            self.finish(job);
+            self.paused = !self.pending.is_empty();
+        }
+    }
+
+    fn archive(&mut self, job: Job) {
+        self.history.push_front(job);
+        self.history.truncate(HISTORY);
+    }
+
+    // 正在执行的账号直到上游操作已结束或关闭才解除占用
+    pub fn apply(&mut self, action: Action) -> Option<u64> {
+        match action {
+            Action::Pause => {
+                self.paused = !self.pending.is_empty();
+                return None;
+            }
+            Action::Resume => {
+                self.paused = false;
+                return None;
+            }
+            _ => {}
+        }
+        let mut stopped = None;
+        let mut retain = VecDeque::new();
+        while let Some(mut job) = self.pending.pop_front() {
+            let matched = match action {
+                Action::Cancel { id } => job.id == id,
+                Action::CancelBatch { batch } => job.batch == batch,
+                Action::CancelAll => true,
+                _ => false,
+            };
+            if matched && job.status == Status::Queued {
+                job.status = Status::Cancelled;
+                job.finished_at = Some(now_ms());
+                job.summary = "未发起请求".to_owned();
+                self.archive(job);
+            } else {
+                if matched {
+                    job.status = Status::Cancelling;
+                    stopped = Some(job.id);
+                }
+                retain.push_back(job);
+            }
+        }
+        self.pending = retain;
+        if self.pending.is_empty() {
+            self.paused = false;
+        }
+        stopped
+    }
+
+    // 始终保留一个空槽，先写详情再提交索引，写失败不会覆盖可见历史
+    pub fn free_slot(&self) -> Option<u8> {
+        (0..=HISTORY as u8).find(|slot| !self.history.iter().any(|j| j.slot == Some(*slot)))
+    }
+}

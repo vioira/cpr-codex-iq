@@ -1,0 +1,14 @@
+/dist/
+/.tools/
+/.runtime/
+/backend/target/
+/frontend/dist/
+/frontend/node_modules/
+/frontend/test-results/
+.DS_Store
+*.log
+*.local
+
+/tests/node_modules/
+__pycache__/
+/artifacts/

@@ -1,0 +1,118 @@
+export type Question = 'candy' | 'fingerprint' | 'pelican' | 'pompeii'
+export type Effort = 'auto' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+export type Status = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+export type Action = { action: 'pause' | 'resume' | 'cancelAll' } | { action: 'cancel', id: number } | { action: 'cancelBatch', batch: number }
+
+export interface Account {
+  id: string
+  name: string
+}
+
+export interface ClientKey extends Account {
+  enabled: boolean
+}
+
+export interface Choice extends ClientKey {
+  allowed: boolean
+  email: string | null
+}
+
+export interface Spec {
+  clientKeyId: string
+  model: string
+  question: Question
+  effort: Effort
+  rp040: boolean
+}
+
+export interface Submission {
+  nonce: string
+  spec: Spec
+  accountIds: string[]
+}
+
+export interface Tokens {
+  input: number | null
+  output: number | null
+  reasoning: number | null
+}
+
+export interface Job {
+  id: number
+  batch: number
+  account: Account
+  spec: Spec
+  status: Status
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+  summary: string
+  tokens: Tokens
+  observedModel: string | null
+  slot: number | null
+}
+
+export interface Progress {
+  id: number
+  round: number
+  chars: number
+}
+
+export interface Snapshot {
+  revision: number
+  now: number
+  paused: boolean
+  pending: Job[]
+  history: Job[]
+  preferences: Spec | null
+  progress: Progress | null
+  rp040Ready: boolean
+  maxPending: number
+  historyLimit: number
+}
+
+export interface Sample {
+  requestId: string
+  observedModel: string | null
+  text: string
+  tokens: Tokens
+  elapsedMs: number
+  firstTextMs: number | null
+  expectedCount: number | null
+}
+
+export type Verdict
+  = | { kind: 'candy', answer: number, correct: boolean }
+    | { kind: 'pelican' | 'fingerprint' }
+    | { kind: 'review', reason: string }
+    | { kind: 'pompeii', score: number, correct: string[], extra: string[], missing: string[], ignored: string[] }
+
+export interface Report {
+  id: number
+  verdict: Verdict | null
+  samples: Sample[]
+}
+
+export type Prompts = Record<Question, string[]>
+
+export interface BridgeRequest {
+  method: 'GET' | 'POST'
+  path: string
+  contentType?: string
+  body?: string | ArrayBuffer
+}
+export interface BridgeResponse {
+  status: number
+  contentType: string
+  body: ArrayBuffer
+}
+export interface PluginHost {
+  version: number
+  request: (payload: BridgeRequest) => Promise<BridgeResponse>
+}
+
+declare global {
+  interface Window {
+    codexProxyPlugin?: PluginHost
+  }
+}

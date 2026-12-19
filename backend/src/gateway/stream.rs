@@ -1,0 +1,146 @@
+//! 只记录返回给用户的正文，合并事件事实与 Responses 原生事件
+
+use crate::{domain::Question, exam::Sample};
+use gateway_plugin_sdk::call::model::{CanonicalEvent, ExecutionEvent, FinishReason, WirePayload};
+use serde_json::Value;
+use tokio::time::Instant;
+
+pub(super) struct Answer<'a> {
+    sample: &'a mut Sample,
+    start: Instant,
+    pub(super) chars: usize,
+    remaining: usize,
+}
+
+impl<'a> Answer<'a> {
+    pub(super) fn new(sample: &'a mut Sample, start: Instant, question: Question) -> Self {
+        Self {
+            sample,
+            start,
+            chars: 0,
+            remaining: 144 * 1024 / question.calls(),
+        }
+    }
+
+    fn append(&mut self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        // 按 JSON 转义后的字节数计入整份报告的存储上限
+        let encoded = serde_json::to_vec(text).map_err(|_| "回答编码失败")?.len() - 2;
+        self.remaining = self
+            .remaining
+            .checked_sub(encoded)
+            .ok_or("模型输出超过保存上限，已停止读取")?;
+        self.sample
+            .first_text_ms
+            .get_or_insert_with(|| self.start.elapsed().as_millis() as u64);
+        self.chars += text.chars().count();
+        self.sample.text.push_str(text);
+        Ok(())
+    }
+
+    fn model(&mut self, value: Option<&str>) {
+        if let Some(name) =
+            value.filter(|s| !s.is_empty() && s.len() <= 160 && !s.contains(char::is_control))
+        {
+            self.sample.observed_model = Some(name.to_owned());
+        }
+    }
+
+    pub(super) fn accept(&mut self, event: ExecutionEvent) -> Result<(), String> {
+        let mut has_delta = false;
+        for fact in event.facts {
+            match fact {
+                CanonicalEvent::Started { model, .. } => self.model(model.as_deref()),
+                CanonicalEvent::Completed { model, reason, .. } => {
+                    self.model(model.as_deref());
+                    match reason {
+                        FinishReason::Length => return Err("输出达到长度限制，回答不完整".into()),
+                        FinishReason::ContentFilter => return Err("回答被内容过滤器截断".into()),
+                        FinishReason::ToolCall => return Err("模型请求了工具，未直接作答".into()),
+                        _ => {}
+                    }
+                }
+                CanonicalEvent::TextDelta { text, .. } => {
+                    has_delta = true;
+                    self.append(&text)?;
+                }
+                CanonicalEvent::Usage { usage } => {
+                    let tokens = &mut self.sample.tokens;
+                    tokens.input = usage.input_tokens.or(tokens.input);
+                    tokens.output = usage.output_tokens.or(tokens.output);
+                    tokens.reasoning = usage.reasoning_tokens.or(tokens.reasoning);
+                }
+                _ => {}
+            }
+        }
+        if let Some(wire) = event.wire {
+            match wire.payload {
+                WirePayload::Json { data, .. }
+                | WirePayload::WebSocket {
+                    data: Some(data), ..
+                } => {
+                    self.wire(&data, has_delta)?;
+                }
+                WirePayload::RawJson { body } => {
+                    let value = serde_json::from_slice(&body).map_err(|_| "无法解析上游响应")?;
+                    self.wire(&value, has_delta)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn wire(&mut self, data: &Value, has_delta: bool) -> Result<(), String> {
+        let event = data["type"].as_str().unwrap_or_default();
+        if event == "response.output_text.delta" && !has_delta {
+            self.append(data["delta"].as_str().unwrap_or_default())?;
+        }
+        if matches!(event, "response.failed" | "response.incomplete" | "error") {
+            return Err("上游返回失败或未完成的响应".into());
+        }
+        let response = data.get("response").unwrap_or(data);
+        if matches!(
+            response["status"].as_str(),
+            Some("failed" | "incomplete" | "cancelled")
+        ) {
+            return Err("模型未完成回答".into());
+        }
+        self.model(response["model"].as_str());
+        if let Some(usage) = response.get("usage") {
+            let tokens = &mut self.sample.tokens;
+            tokens.input = usage["input_tokens"].as_u64().or(tokens.input);
+            tokens.output = usage["output_tokens"].as_u64().or(tokens.output);
+            tokens.reasoning = usage["output_tokens_details"]["reasoning_tokens"]
+                .as_u64()
+                .or(tokens.reasoning);
+        }
+        if self.sample.text.is_empty() && (event.is_empty() || event == "response.completed") {
+            if let Some(output) = response["output"].as_array() {
+                for item in output {
+                    if item["type"] != "message" {
+                        continue;
+                    }
+                    for part in item["content"].as_array().into_iter().flatten() {
+                        if part["type"] == "output_text" {
+                            self.append(part["text"].as_str().unwrap_or_default())?;
+                        }
+                    }
+                }
+            }
+            if self.sample.text.is_empty() {
+                self.append(response["output_text"].as_str().unwrap_or_default())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(&self) -> Result<(), String> {
+        if self.sample.text.trim().is_empty() {
+            return Err("模型未返回可用的答案文本".into());
+        }
+        Ok(())
+    }
+}

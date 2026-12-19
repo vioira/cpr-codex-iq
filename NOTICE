@@ -1,0 +1,20 @@
+Codex 账号测评 / cpr.codex-iq
+An independent plugin for codex-proxy-rs.
+
+Gateway Plugin SDK and Codex Proxy UI
+https://github.com/zyycn/codex-proxy-rs
+https://github.com/zyycn/codex-proxy-ui
+Apache License 2.0. See LICENSE.
+
+ModelTrace browser scoring code and unified reference bank
+https://github.com/xqy2006/ModelTrace/tree/09a0ae5009d943aa6cb5dd3c914b83b7e70826ac
+Copyright (c) 2026 xqy2006. MIT License. See assets/ModelTrace-LICENSE.
+
+Garden puzzle derived from the public-domain Pompeii fresco
+"Garden m Fountain Frieze Ducks fresco House of the Bear Pompeii".
+https://commons.wikimedia.org/wiki/File:Garden_m_Fountain_Frieze_Ducks_fresco_House_of_the_Bear_Pompeii.jpg
+The puzzle cuts, shuffled layout and adjacency key are original to this plugin.
+
+No RePAIR image is included. Optional RP040 v3 evaluation follows the public
+adjacency data at https://codexradar.com/data/pompeii-rp040-comparison.json
+The candy puzzle uses the same quantities as https://github.com/haowang02/codex-candy-eval

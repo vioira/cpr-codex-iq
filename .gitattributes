@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.jpg binary
+*.png binary
+*.tar.gz binary
+assets/unified_bank.json -text
+frontend/src/vendor/fingerprint-core.js -text
