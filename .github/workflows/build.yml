@@ -29,21 +29,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          package-manager-cache: false
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install locked dependencies
         run: |
-          npm install --global pnpm@12.6.0
-          pnpm --dir frontend install --frozen-lockfile
+          if ! timeout --kill-after=20s 300s pnpm --dir frontend install --frozen-lockfile; then
+            echo "::warning::首次依赖安装失败或超时，复用已下载内容并重试"
+            timeout --kill-after=20s 420s pnpm --dir frontend install --frozen-lockfile --prefer-offline
+          fi
       - name: Lint, test and build
         working-directory: frontend
         run: |
-          pnpm lint
-          pnpm test
+          pnpm run lint
+          pnpm run test
           set -o pipefail
-          if ! pnpm build 2>&1 | tee "$RUNNER_TEMP/page.log"; then
+          if ! pnpm run build 2>&1 | tee "$RUNNER_TEMP/page.log"; then
             grep -E 'error TS|Error:|error during build' "$RUNNER_TEMP/page.log" | head -n 10 | sed 's/^/::error::/' || true
             exit 1
           fi

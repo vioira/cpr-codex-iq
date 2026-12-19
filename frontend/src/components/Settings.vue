@@ -14,7 +14,9 @@ const keyOptions = computed(() => desk.keys.map(k => ({
     : `${k.name}（已停用）`,
   value: k.id,
   disabled: !k.enabled,
-  description: `ID · ${k.id.slice(-8)}`,
+  description: desk.keys.length > 1
+    ? `ID · ${k.id.slice(-8)}`
+    : '',
 })))
 const models = computed(() => desk.models.map(value => ({ label: value, value })))
 const disabled = computed(() => !!desk.busy || desk.catalogBusy)

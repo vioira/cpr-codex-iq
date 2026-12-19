@@ -1,7 +1,7 @@
 export type Question = 'candy' | 'fingerprint' | 'pelican' | 'pompeii'
 export type Effort = 'auto' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
 export type Status = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
-export type Action = { action: 'pause' | 'resume' | 'cancelAll' } | { action: 'cancel', id: number } | { action: 'cancelBatch', batch: number }
+export type Action = { action: 'pause' | 'resume' } | { action: 'cancel', id: number } | { action: 'cancelBatch', batch: number } | { action: 'cancelAll', revision: number }
 
 export interface Account {
   id: string
@@ -15,6 +15,11 @@ export interface ClientKey extends Account {
 export interface Choice extends ClientKey {
   allowed: boolean
   email: string | null
+}
+
+export interface AccountPage {
+  accounts: Choice[]
+  nextCursor: string | null
 }
 
 export interface Spec {

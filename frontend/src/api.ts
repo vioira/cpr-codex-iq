@@ -1,4 +1,4 @@
-import type { Action, Choice, ClientKey, Prompts, Report, Snapshot, Submission } from './types'
+import type { AccountPage, Action, ClientKey, Prompts, Report, Snapshot, Submission } from './types'
 
 const decoder = new TextDecoder()
 const missingHost = '请从 Codex Proxy 的插件管理页面打开测评'
@@ -56,7 +56,8 @@ export const api = {
   status: () => json<Snapshot>('status'),
   keys: () => json<ClientKey[]>('keys'),
   models: (clientKeyId: string) => json<string[]>('models', { clientKeyId }),
-  accounts: (clientKeyId: string, model: string) => json<Choice[]>('accounts', { clientKeyId, model }),
+  accountPage: (clientKeyId: string, model: string, cursor: string | null) =>
+    json<AccountPage>('accounts', { clientKeyId, model, cursor }),
   submit: (payload: Submission) => json<{ batch: number, duplicate: boolean }>('submit', payload),
   control: (action: Action) => json<{ paused: boolean }>('control', action),
   clear: (revision: number) => json<{ cleared: boolean }>('clear', { revision }),

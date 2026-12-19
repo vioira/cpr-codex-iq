@@ -199,3 +199,79 @@ fn verdict_does_not_treat_missing_usage_as_zero() {
     ));
     assert_eq!(job.tokens.output, None);
 }
+
+#[test]
+fn full_queue_and_history_fit_the_host_state_limit() {
+    use crate::domain::{MAX_PENDING, Tokens};
+    let mut queue = Ledger::default();
+    for i in 0..(HISTORY + MAX_PENDING) {
+        let id = format!("{i:0160}");
+        let mut req = submission(&format!("{i:064}"), Question::Fingerprint, &[&id]);
+        req.spec.client_key_id = "k".repeat(160);
+        req.spec.model = "m".repeat(160);
+        req.validate().unwrap();
+        queue
+            .enqueue(
+                req,
+                vec![Account {
+                    id,
+                    name: "测试账号含引号\"及换行\n".repeat(80),
+                }],
+            )
+            .unwrap();
+        if i < HISTORY {
+            let mut job = queue.start().unwrap();
+            job.finished_at = Some(u64::MAX);
+            job.status = Status::Completed;
+            job.observed_model = Some("r".repeat(160));
+            job.tokens = Tokens {
+                input: Some(u64::MAX),
+                output: Some(u64::MAX),
+                reasoning: Some(u64::MAX),
+            };
+            job.summary = "测".repeat(52);
+            job.slot = queue.free_slot();
+            queue.finish(job);
+        }
+    }
+    assert_eq!(queue.history.len(), HISTORY);
+    assert_eq!(queue.pending.len(), MAX_PENDING);
+    assert_eq!(queue.receipts.len(), 128);
+    assert!(
+        submit(
+            &mut queue,
+            submission("overflow", Question::Candy, &["new"])
+        )
+        .is_err()
+    );
+    assert!(serde_json::to_vec(&queue).unwrap().len() < 256 * 1024);
+}
+
+#[test]
+fn exhaustive_candy_inventory_proves_the_minimum() {
+    // 枚举每种取法所能遇到的全部口味组合，标记无法保证配对的取法。
+    let mut can_fail = [[false; 18]; 25];
+    for apple in 0..=7 {
+        for peach in 0..=9 {
+            for melon in 0..=8 {
+                for star_apple in 0..=7 {
+                    for star_peach in 0..=6 {
+                        if (apple > 0 && star_peach > 0) || (peach > 0 && star_apple > 0) {
+                            continue;
+                        }
+                        for star_melon in 0..=4 {
+                            can_fail[apple + peach + melon][star_apple + star_peach + star_melon] =
+                                true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(!can_fail[9][12]);
+    for (round, choices) in can_fail.iter().enumerate() {
+        for (star, &fails) in choices.iter().enumerate() {
+            assert!(round + star >= 21 || fails);
+        }
+    }
+}

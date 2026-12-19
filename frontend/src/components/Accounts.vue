@@ -11,13 +11,27 @@ const desk = useDesk()
 const search = ref('')
 const chosenOnly = ref(false)
 const confirm = ref(false)
+const pageSize = 50
+const page = ref(1)
 const count = computed(() => desk.selection.length)
 const selected = computed(() => new Map(desk.selection.map((id, i) => [id, i + 1])))
 const visible = computed(() => desk.accounts.filter(a => matchAccount(a, search.value)
   && (!chosenOnly.value || selected.value.has(a.id))))
 const available = computed(() => visible.value.filter(a => permitted(a, desk.occupied)).map(a => a.id))
+const rows = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const pages = computed(() => Math.ceil(visible.value.length / pageSize))
+const remaining = computed(() => Math.max(0, desk.capacity - count.value))
+const list = ref<HTMLElement>()
 const checked = computed(() => available.value.filter(id => selected.value.has(id)).length)
 const allChecked = computed(() => checked.value > 0 && checked.value === available.value.length)
+watch([
+  search,
+  chosenOnly,
+  () => desk.model,
+  () => desk.clientKeyId,
+], () => page.value = 1)
+watch(pages, n => page.value = Math.max(1, Math.min(page.value, n)))
+watch([page, search, chosenOnly], () => list.value?.scrollTo({ top: 0 }))
 const clickLabel = computed(() => desk.pending.length
   ? '加入队列'
   : count.value > 1
@@ -72,6 +86,7 @@ watch(() => [
 })
 watch(() => desk.page, (next) => {
   if (next === 'home') {
+    page.value = 1
     confirm.value = false
     search.value = ''
     chosenOnly.value = false
@@ -106,7 +121,7 @@ async function submit() {
       <div class="ml-auto w-56 min-w-0">
         <ZInput
           v-model="search" :prefix-icon="Search" class="w-full" aria-label="搜索账号"
-          placeholder="搜索账号或邮箱" clearable :disabled="!desk.accounts.length"
+          placeholder="搜索账号或邮箱" clearable :disabled="!desk.accounts.length || desk.catalogBusy"
         />
       </div>
       <ZIconButton aria-label="刷新密钥、模型和账号" :loading="desk.catalogBusy" :disabled="!!desk.busy" @click="desk.refresh()">
@@ -141,9 +156,12 @@ async function submit() {
         </button>
       </div>
       <ZEmpty v-if="!visible.length" class="min-h-40 flex-1" title="没有匹配的账号" description="换个关键词或清除搜索条件" surface="none" size="small" />
-      <div v-else class="account-list cp-scrollbar my-1 overflow-y-auto overscroll-contain" role="group" aria-label="账号列表">
+      <p v-if="available.length - checked > remaining" class="pt-2 text-z-sm text-z-text-secondary">
+        按当前顺序最多还能选择 {{ remaining }} 个账号，其他已勾选的账号将保留
+      </p>
+      <div v-if="visible.length" ref="list" class="account-list cp-scrollbar my-1 overflow-y-auto overscroll-contain" role="group" aria-label="账号列表">
         <ZCheckbox
-          v-for="a in visible" :key="a.id"
+          v-for="a in rows" :key="a.id"
           :model-value="selected.has(a.id)" :aria-label="a.name || a.id"
           :disabled="!!locked(a) || submitting || (!selected.has(a.id) && count >= desk.capacity)"
           class="account-row w-full gap-3 rounded-z px-3"
@@ -171,10 +189,20 @@ async function submit() {
           </template>
         </ZCheckbox>
       </div>
+      <div v-if="pages > 1" class="mt-1 flex flex-wrap items-center justify-end gap-2 text-z-sm text-z-text-secondary">
+        <span class="mr-auto">共 {{ visible.length }} 个账号</span>
+        <ZButton size="small" :disabled="page <= 1" @click="page--">
+          上一页
+        </ZButton>
+        <span class="tabular-nums">{{ page }} / {{ pages }}</span>
+        <ZButton size="small" :disabled="page >= pages" @click="page++">
+          下一页
+        </ZButton>
+      </div>
     </template>
     <footer class="mt-auto pt-3">
       <div v-if="confirm" class="flex flex-col gap-2 rounded-z-lg bg-z-primary-container p-3 leading-relaxed text-z-primary-on-container">
-        <strong>将按勾选顺序测试{{ topics[desk.question].name }}，共 {{ desk.estimated }} 次请求</strong>
+        <strong>{{ topics[desk.question].name }} · 按勾选顺序测试 {{ count }} 个账号，共 {{ desk.estimated }} 次请求</strong>
         <span class="wrap-anywhere">{{ previewNames }}</span>
         <span class="text-z-sm">请求会计入所选密钥用量，关闭页面后队列仍会继续</span>
         <div class="flex justify-end gap-2">

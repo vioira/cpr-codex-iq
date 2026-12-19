@@ -1,6 +1,9 @@
 //! 只记录返回给用户的正文，合并事件事实与 Responses 原生事件
 
-use crate::{domain::Question, exam::Sample};
+use crate::{
+    domain::{Question, identifier},
+    exam::Sample,
+};
 use gateway_plugin_sdk::call::model::{CanonicalEvent, ExecutionEvent, FinishReason, WirePayload};
 use serde_json::Value;
 use tokio::time::Instant;
@@ -41,9 +44,7 @@ impl<'a> Answer<'a> {
     }
 
     fn model(&mut self, value: Option<&str>) {
-        if let Some(name) =
-            value.filter(|s| !s.is_empty() && s.len() <= 160 && !s.contains(char::is_control))
-        {
+        if let Some(name) = value.filter(|s| identifier(s)) {
             self.sample.observed_model = Some(name.to_owned());
         }
     }
@@ -142,5 +143,76 @@ impl<'a> Answer<'a> {
             return Err("模型未返回可用的答案文本".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn canonical_and_native_messages_share_one_answer_without_reasoning() {
+        let mut sample = Sample::default();
+        let mut answer = Answer::new(&mut sample, Instant::now(), Question::Candy);
+        answer.append("答案：").unwrap();
+        answer
+            .wire(
+                &json!({"type":"response.output_text.delta", "delta":"答案："}),
+                true,
+            )
+            .unwrap();
+        answer
+            .wire(
+                &json!({"type":"response.reasoning_text.delta", "delta":"内部"}),
+                false,
+            )
+            .unwrap();
+        answer
+            .wire(
+                &json!({"type":"response.output_text.delta", "delta":"21"}),
+                false,
+            )
+            .unwrap();
+        answer
+            .wire(
+                &json!({"type":"response.completed", "response":{
+                    "output_text":"答案：21", "model":"gpt-example",
+                    "usage":{"output_tokens":10, "output_tokens_details":{"reasoning_tokens":4}}
+                }}),
+                false,
+            )
+            .unwrap();
+        assert!(answer.finish().is_ok());
+        assert_eq!(answer.chars, 5);
+        assert_eq!(sample.text, "答案：21");
+        assert_eq!(sample.observed_model.as_deref(), Some("gpt-example"));
+        assert_eq!(sample.tokens.input, None);
+        assert_eq!(sample.tokens.output, Some(10));
+        assert_eq!(sample.tokens.reasoning, Some(4));
+    }
+
+    #[test]
+    fn final_message_only_excludes_other_content_and_refuses_truncation() {
+        let mut sample = Sample::default();
+        let mut answer = Answer::new(&mut sample, Instant::now(), Question::Pelican);
+        assert!(answer.finish().is_err());
+        answer
+            .wire(
+                &json!({"type":"response.completed", "response":{"output":[
+                    {"type":"reasoning","content":[{"type":"output_text","text":"仅推理"}]},
+                    {"type":"message","content":[{"type":"output_text","text":"<svg/>"}]}
+                ]}}),
+                false,
+            )
+            .unwrap();
+        assert_eq!(answer.sample.text, "<svg/>");
+        assert!(
+            answer
+                .wire(&json!({"type":"response.incomplete"}), false)
+                .is_err()
+        );
+        assert!(answer.append(&"\n".repeat(75 * 1024)).is_err());
+        assert_eq!(answer.sample.text, "<svg/>");
     }
 }

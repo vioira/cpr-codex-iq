@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Analysis } from '../fingerprint'
+import type { Analysis } from '../scoring'
 import type { Report } from '../types'
 import { ZButton, ZProgress } from '@codex-proxy/ui'
 import { computed, onMounted, shallowRef } from 'vue'

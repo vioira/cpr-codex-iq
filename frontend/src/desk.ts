@@ -1,5 +1,5 @@
 import type { InjectionKey } from 'vue'
-import type { Action, Choice, ClientKey, Effort, Job, Prompts, Question, Snapshot, Spec, Submission } from './types'
+import type { AccountPage, Action, Choice, ClientKey, Effort, Job, Prompts, Question, Snapshot, Spec, Submission } from './types'
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import { api, ApiError, errorText } from './api'
 import { nonce, topics } from './display'
@@ -156,9 +156,22 @@ function createDesk() {
         if (!model.value)
           throw new ApiError(strict ? '原模型不可用，请重新选择' : '当前密钥没有可用模型，请检查分组和上游目录')
       }
-      const list = await api.accounts(clientKeyId.value, model.value)
-      if (generation === catalogGeneration)
-        accounts.value = list
+      const choices = new Map<string, Choice>()
+      const seen = new Set<string>()
+      let cursor: string | null = null
+      do {
+        const next: AccountPage = await api.accountPage(clientKeyId.value, model.value, cursor)
+        if (generation !== catalogGeneration)
+          return
+        for (const choice of next.accounts)
+          choices.set(choice.id, choice)
+        cursor = next.nextCursor
+        if (cursor && seen.has(cursor))
+          throw new ApiError('账号列表发生变化，请刷新后重试')
+        if (cursor)
+          seen.add(cursor)
+      } while (cursor)
+      accounts.value = Array.from(choices.values())
     }
     catch (error) {
       if (generation === catalogGeneration) {

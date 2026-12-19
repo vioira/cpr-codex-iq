@@ -100,7 +100,7 @@ export async function connect(archive) {
     const models = await api.http('models', { clientKeyId: api.clientKeyId })
     return models.status === 200 && models.body.includes('gpt-5.4')
   })
-  const accounts = await api('accounts', { clientKeyId: api.clientKeyId, model: 'gpt-5.4' })
+  const { accounts } = await api('accounts', { clientKeyId: api.clientKeyId, model: 'gpt-5.4' })
   api.ids = names.map(name => accounts.find(a => a.name === name && a.enabled && a.allowed)?.id)
   assert.ok(api.ids.every(Boolean), '模拟账号未全部启用')
   api.idle = () => eventually('队列完成', async () => {

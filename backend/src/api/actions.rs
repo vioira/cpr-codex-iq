@@ -14,9 +14,13 @@ use serde_json::json;
 pub(super) async fn submit(queue: &Queue, host: &HostClient, request: Submission) -> ResultBody {
     request.validate().map_err(bad)?;
     let store = Store(host);
-    if let Some(batch) = store.load().await?.0.receipt(&request.nonce) {
+    let (initial, _) = store.load().await?;
+    if let Some(batch) = initial.receipt(&request.nonce) {
         return reply(json!({"batch": batch, "duplicate": true}));
     }
+    initial
+        .check_available(&request.account_ids)
+        .map_err(conflict)?;
     if request.spec.rp040 && queue.rp040.get().is_none() {
         return Err(bad("请先导入有权使用的 RP040 原始题图"));
     }
@@ -36,6 +40,11 @@ pub(super) async fn control(queue: &Queue, host: &HostClient, action: Action) ->
     let _guard = queue.changes.lock().await;
     let store = Store(host);
     let (mut ledger, version) = store.load().await?;
+    if let Action::CancelAll { revision } = &action
+        && *revision != version.unwrap_or(0)
+    {
+        return Err(conflict("队列已变化，请核对当前账号后再确认停止全部"));
+    }
     if matches!(action, Action::Resume)
         && ledger.pending.front().is_some_and(|job| job.spec.rp040)
         && queue.rp040.get().is_none()

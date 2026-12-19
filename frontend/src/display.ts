@@ -18,7 +18,7 @@ export const topics = {
   },
   pelican: {
     name: '画鹈鹕',
-    desc: 'SVG 绘图 · 动画预览',
+    desc: 'SVG · 动画预览',
     icon: Bird,
     tone: 'bg-z-warning-container text-z-warning-on-container',
     calls: 1,

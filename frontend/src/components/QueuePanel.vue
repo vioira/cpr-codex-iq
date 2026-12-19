@@ -50,6 +50,14 @@ function cancelBatch() {
     }
   }
 }
+function cancelAll() {
+  if (!desk.snapshot)
+    return
+  confirm.value = {
+    action: { action: 'cancelAll', revision: desk.snapshot.revision },
+    label: `停止队列中的全部 ${desk.pending.length} 个账号？已发出的请求可能产生用量`,
+  }
+}
 async function accept() {
   const state = confirm.value
   if (state && await desk.control(state.action))
@@ -78,7 +86,7 @@ watch(() => desk.pending.map(j => j.id).join(','), () => {
           </ZButton>
           <ZButton
             v-if="desk.pending.length > 1" size="small" type="danger" variant="text" :disabled="!!desk.busy"
-            @click="confirm = { action: { action: 'cancelAll' }, label: '停止全部测试并移除排队中的账号？' }"
+            @click="cancelAll"
           >
             停止全部
           </ZButton>

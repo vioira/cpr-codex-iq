@@ -135,6 +135,7 @@ fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<T, Problem> {
 struct CatalogQuery {
     client_key_id: String,
     model: Option<String>,
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -214,7 +215,14 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
                 .model
                 .filter(|m| identifier(m))
                 .ok_or_else(|| bad("请选择模型"))?;
-            reply(catalog::accounts(host, key, &model, None).await?)
+            if query
+                .cursor
+                .as_ref()
+                .is_some_and(|s| s.is_empty() || s.len() > 2048 || s.contains(char::is_control))
+            {
+                return Err(bad("账号列表游标无效，请重新加载"));
+            }
+            reply(catalog::account_page(host, key, &model, query.cursor, None).await?)
         }
         ("POST", "api/rp040") => {
             let image = exam::rp040_data(body)

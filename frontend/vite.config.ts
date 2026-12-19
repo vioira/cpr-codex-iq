@@ -26,6 +26,7 @@ export default defineConfig({
   },
   build: {
     modulePreload: false,
+    license: { fileName: 'licenses.md' },
     cssCodeSplit: false,
     rolldownOptions: {
       output: {

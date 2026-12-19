@@ -26,6 +26,7 @@ assert.equal(accepted[0].batch, accepted[1].batch)
 assert.deepEqual(accepted.map(r => r.duplicate).sort(), [false, true])
 await eventually('首个账号正在执行', async () => (await mock()).running === 1)
 await api('control', { action: 'pause' })
+assert.equal((await api.http('control', { action: 'cancelAll', revision: state.revision })).status, 409)
 await conflict(api.batch('pelican', [2]))
 await conflict(api.batch('fingerprint', [4, 1]))
 const paused = await eventually('暂停后不启动下一个账号', async () => {

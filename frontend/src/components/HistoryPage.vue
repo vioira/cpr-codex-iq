@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useDesk } from '../desk'
 import { amount, efforts, formatTime, jobTime, questionLabel, questions, statuses, topics, totalTokens } from '../display'
-import { clearAnalyses } from '../fingerprint'
+import { analyze, clearAnalyses } from '../fingerprint'
 import CopyText from './CopyText.vue'
 import ResultTag from './ResultTag.vue'
 
@@ -45,19 +45,50 @@ const matched = computed(() => {
   })
 })
 const visible = computed(() => matched.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-const summary = computed(() => JSON.stringify(matched.value.map((job: Job) => ({
-  账号: job.account.name,
-  题目: questionLabel(job),
-  请求模型: job.spec.model,
-  返回模型: job.observedModel,
-  推理强度: job.spec.effort,
-  状态: statuses[job.status],
-  结果: job.summary,
-  耗时: jobTime(job),
-  用量: job.tokens,
-  时间: formatTime(job.finishedAt, true),
-  批次: job.batch,
-})), null, 2))
+const copying = ref('')
+const selectedIds = computed(() => matched.value.map(job => job.id).join(','))
+const completed = computed(() => matched.value.filter(j => j.status === 'completed').length)
+const failed = computed(() => matched.value.filter(j => j.status === 'failed').length)
+async function summary() {
+  const jobs = matched.value
+  const scope = selectedIds.value
+  const rows = []
+  try {
+    for (const [index, job] of jobs.entries()) {
+      if (scope !== selectedIds.value)
+        throw new Error('筛选范围已变化')
+      copying.value = `整理 ${index + 1} / ${jobs.length}`
+      rows.push({
+        账号: job.account.name,
+        题目: questionLabel(job),
+        请求模型: job.spec.model,
+        返回模型: job.observedModel,
+        推理强度: job.spec.effort,
+        状态: statuses[job.status],
+        结果: await resultText(job),
+        耗时: jobTime(job),
+        用量: job.tokens,
+        时间: formatTime(job.finishedAt, true),
+        批次: job.batch,
+      })
+    }
+    return JSON.stringify(rows, null, 2)
+  }
+  finally {
+    copying.value = ''
+  }
+}
+async function resultText(job: Job) {
+  if (job.spec.question !== 'fingerprint' || job.status !== 'completed' || job.slot === null)
+    return job.summary
+  try {
+    const analysis = await analyze(job.id)
+    return `指纹推测 · ${analysis.label}`
+  }
+  catch {
+    return '指纹结果未能读取'
+  }
+}
 watch([keyword, question, status, pageSize], () => page.value = 1)
 watch(() => desk.page, () => confirm.value = undefined)
 watch(() => matched.value.length, n => page.value = Math.max(1, Math.min(page.value, Math.ceil(n / pageSize.value))))
@@ -78,7 +109,7 @@ async function clear() {
         返回测评
       </ZButton>
       <span class="ml-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
-      <CopyText :value="matched.length ? summary : ''" label="复制摘要" />
+      <CopyText :key="selectedIds" :value="matched.length ? summary : ''" :label="copying || '复制摘要'" />
       <ZButton
         type="danger" variant="text" size="small" :icon="Trash2"
         :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="confirm = desk.snapshot?.revision"
@@ -101,6 +132,12 @@ async function clear() {
         <ZSelect v-model="question" :options="questionChoices" aria-label="筛选题目" />
         <ZSelect v-model="status" :options="statusChoices" aria-label="筛选状态" />
       </div>
+      <p v-if="matched.length" class="flex flex-wrap gap-x-4 gap-y-1 text-z-sm text-z-text-secondary" role="status">
+        <span>匹配 {{ matched.length }} 条</span>
+        <span>已完成 {{ completed }}</span>
+        <span v-if="failed" class="text-z-error-text">执行失败 {{ failed }}</span>
+        <span class="ml-auto">复制摘要包含本次筛选的所有页</span>
+      </p>
       <ZEmpty v-if="!visible.length" title="暂无符合条件的测试记录" description="完成测试后可按题目、模型或账号筛选" />
       <div v-else>
         <div class="history-grid hidden rounded-z bg-z-fill-tertiary py-3 text-z-sm font-bold text-z-text-secondary md:grid">

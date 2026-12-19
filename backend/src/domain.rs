@@ -66,7 +66,11 @@ pub struct Submission {
 }
 
 pub fn identifier(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 160 && id.trim() == id && !id.contains(char::is_control)
+    !id.is_empty()
+        && id.len() <= 160
+        && id.trim() == id
+        && !id.contains(char::is_control)
+        && id.len() + id.matches(['"', '\\']).count() <= 160
 }
 
 impl Submission {
@@ -119,6 +123,30 @@ pub struct Account {
     pub name: String,
 }
 
+impl Account {
+    // 长名称只在目录中完整显示，为队列索引的 200 条任务及幂等标识预留空间。
+    fn for_index(mut self) -> Self {
+        let mut remaining = 112_usize;
+        self.name = self
+            .name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take_while(|&c| {
+                let size = c.len_utf8() + usize::from(matches!(c, '"' | '\\'));
+                let Some(rest) = remaining.checked_sub(size) else {
+                    return false;
+                };
+                remaining = rest;
+                true
+            })
+            .collect();
+        if self.name.trim().is_empty() {
+            self.name.clone_from(&self.id);
+        }
+        self
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
@@ -163,7 +191,7 @@ pub enum Action {
     Resume,
     Cancel { id: u64 },
     CancelBatch { batch: u64 },
-    CancelAll,
+    CancelAll { revision: u64 },
 }
 
 impl Ledger {
@@ -174,6 +202,16 @@ impl Ledger {
             .map(|r| r.1)
     }
 
+    pub fn check_available(&self, ids: &[String]) -> Result<(), &'static str> {
+        if ids.len() + self.pending.len() > MAX_PENDING {
+            return Err("队列最多容纳 100 个账号，请等待部分测试完成");
+        }
+        if self.pending.iter().any(|job| ids.contains(&job.account.id)) {
+            return Err("所选账号已在排队或测试中，本批未加入，请刷新后重新选择");
+        }
+        Ok(())
+    }
+
     pub fn enqueue(
         &mut self,
         request: Submission,
@@ -182,15 +220,9 @@ impl Ledger {
         if let Some(batch) = self.receipt(&request.nonce) {
             return Ok(batch);
         }
-        if accounts.len() + self.pending.len() > MAX_PENDING {
-            return Err("队列最多容纳 100 个账号，请等待部分测试完成");
-        }
-        if self
-            .pending
-            .iter()
-            .any(|job| request.account_ids.contains(&job.account.id))
-        {
-            return Err("所选账号已在排队或测试中，本批未加入，请刷新后重新选择");
+        self.check_available(&request.account_ids)?;
+        if !accounts.iter().map(|a| &a.id).eq(&request.account_ids) {
+            return Err("账号目录发生变化，请刷新后重试");
         }
         let batch = self.sequence + 1;
         let created_at = now_ms();
@@ -200,7 +232,7 @@ impl Ledger {
             self.pending.push_back(Job {
                 id: self.sequence,
                 batch,
-                account,
+                account: account.for_index(),
                 spec: request.spec.clone(),
                 status: Status::Queued,
                 created_at,
@@ -273,7 +305,7 @@ impl Ledger {
             let matched = match action {
                 Action::Cancel { id } => job.id == id,
                 Action::CancelBatch { batch } => job.batch == batch,
-                Action::CancelAll => true,
+                Action::CancelAll { .. } => true,
                 _ => false,
             };
             if matched && job.status == Status::Queued {

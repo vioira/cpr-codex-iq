@@ -55,67 +55,70 @@ pub struct Choice {
     pub allowed: bool,
 }
 
-pub async fn accounts(
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPage {
+    pub accounts: Vec<Choice>,
+    pub next_cursor: Option<String>,
+}
+
+// 管理桥单次响应有限，透传宿主的游标，页面可分段读取大目录。
+pub async fn account_page(
     host: &HostClient,
     key: &str,
     model: &str,
-    selected: Option<&[String]>,
-) -> Result<Vec<Choice>, PluginFault> {
-    let mut cursor = None;
-    let mut result = Vec::new();
-    let mut remaining = selected.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
-    loop {
-        let page = host
-            .account_facts(AccountFactsQuery {
-                provider_id: Some("openai".into()),
-                cursor: cursor.clone(),
-                limit: 100,
+    cursor: Option<String>,
+    selected: Option<&HashSet<&str>>,
+) -> Result<AccountPage, PluginFault> {
+    let page = host
+        .account_facts(AccountFactsQuery {
+            provider_id: Some("openai".into()),
+            cursor: cursor.clone(),
+            limit: 100,
+        })
+        .await?;
+    if cursor.is_some() && cursor == page.next_cursor {
+        return Err(invalid());
+    }
+    let entries = page
+        .accounts
+        .into_iter()
+        .filter(|a| {
+            a.provider_id == "openai"
+                && selected.is_none_or(|ids| ids.contains(a.account_id.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let mut accounts = Vec::with_capacity(entries.len());
+    if !entries.is_empty() {
+        let access = host
+            .check_access(AccessQuery {
+                client_key_id: key.into(),
+                account_ids: entries.iter().map(|a| a.account_id.clone()).collect(),
+                upstream_model: Some(model.into()),
             })
             .await?;
-        let entries = page
-            .accounts
-            .into_iter()
-            .filter(|a| {
-                a.provider_id == "openai"
-                    && remaining
-                        .as_mut()
-                        .is_none_or(|ids| ids.remove(a.account_id.as_str()))
-            })
-            .collect::<Vec<_>>();
-        if !entries.is_empty() {
-            let access = host
-                .check_access(AccessQuery {
-                    client_key_id: key.into(),
-                    account_ids: entries.iter().map(|a| a.account_id.clone()).collect(),
-                    upstream_model: Some(model.into()),
-                })
-                .await?;
-            if access.client_key_id != key || access.accounts.len() != entries.len() {
-                return Err(invalid());
-            }
-            for (a, permission) in entries.into_iter().zip(access.accounts) {
-                if permission.account_id != a.account_id {
-                    return Err(invalid());
-                }
-                result.push(Choice {
-                    account: Account {
-                        id: a.account_id,
-                        name: a.name.chars().take(80).collect(),
-                    },
-                    email: a.email,
-                    enabled: a.enabled,
-                    allowed: permission.allowed,
-                });
-            }
-        }
-        if page.next_cursor.is_none() || remaining.as_ref().is_some_and(HashSet::is_empty) {
-            return Ok(result);
-        }
-        if cursor == page.next_cursor {
+        if access.client_key_id != key || access.accounts.len() != entries.len() {
             return Err(invalid());
         }
-        cursor = page.next_cursor;
+        for (a, permission) in entries.into_iter().zip(access.accounts) {
+            if permission.account_id != a.account_id {
+                return Err(invalid());
+            }
+            accounts.push(Choice {
+                account: Account {
+                    id: a.account_id,
+                    name: a.name,
+                },
+                email: a.email,
+                enabled: a.enabled,
+                allowed: permission.allowed,
+            });
+        }
     }
+    Ok(AccountPage {
+        accounts,
+        next_cursor: page.next_cursor,
+    })
 }
 
 // 重新核验当前 Key 状态、模型和人员选择，不接受页面提交的名称或权限结论
@@ -143,12 +146,23 @@ pub async fn select(
             "所选模型不在当前目录中",
         ));
     }
-    let mut candidates = accounts(host, key, &spec.model, Some(ids))
-        .await?
-        .into_iter()
-        .filter(|a| a.enabled && a.allowed)
-        .map(|a| (a.account.id.clone(), a.account))
-        .collect::<HashMap<_, _>>();
+    let mut cursor = None;
+    let mut candidates = HashMap::with_capacity(ids.len());
+    let mut remaining = ids.iter().map(String::as_str).collect::<HashSet<_>>();
+    loop {
+        let page = account_page(host, key, &spec.model, cursor, Some(&remaining)).await?;
+        for choice in page.accounts {
+            let account = choice.account;
+            remaining.remove(account.id.as_str());
+            if choice.enabled && choice.allowed {
+                candidates.insert(account.id.clone(), account);
+            }
+        }
+        if page.next_cursor.is_none() || remaining.is_empty() {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
     ids.iter()
         .map(|id| {
             candidates.remove(id).ok_or_else(|| {
