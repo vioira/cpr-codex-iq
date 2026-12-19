@@ -3,7 +3,7 @@ name: Build plugin
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
 
@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: never
@@ -166,12 +166,15 @@ jobs:
         run: |
           npm ci --prefix tests --ignore-scripts --no-audit --no-fund
           command -v google-chrome
-          if ! fc-list :lang=zh | grep -q .; then
+          if [[ -z "$(fc-list :lang=zh)" ]]; then
             sudo apt-get update -qq
             sudo apt-get install --no-install-recommends -y fonts-noto-cjk
           fi
       - name: Install the bundle into codex-proxy-rs and test in Chrome
         run: bash tests/run-host.sh
+      - name: Check release version and prepare download links
+        if: github.ref_type == 'tag'
+        run: python3 scripts/release.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -186,3 +189,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codex-iq-packages
+          path: dist
+      - name: Check the tested archives before publishing
+        working-directory: dist
+        run: sha256sum --strict --check checksums.txt
+      - name: Publish the six installable packages and checksums
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "Codex 账号测评 $GITHUB_REF_NAME" --notes-file release.md \
+            ./*.tar.gz checksums.txt
+
+  remote-install:
+    name: Install from ${{ matrix.source }} in CPR
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [url, github]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: codex-iq-packages
+          path: dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify public download, install and run integration tests
+        run: bash tests/run-host.sh "${{ matrix.source }}"

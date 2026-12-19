@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +46,21 @@ def check_binary(data, system, arch):
         require(struct.unpack_from("<I", data, 4)[0] == (0x0100000C if arm else 0x01000007), "Mach-O CPU 架构与包不符")
 
 
-def verify(archive, target):
+def load_manifest():
+    manifest = json.loads((ROOT / "plugin.json").read_text())
+    version = manifest["version"]
+    backend = tomllib.loads((ROOT / "backend/Cargo.toml").read_text())
+    require(backend["package"]["version"] == version, "后端版本与 plugin.json 不一致")
+    for path in ("frontend/package.json", "tests/package.json"):
+        require(json.loads((ROOT / path).read_text())["version"] == version, f"{path} 版本与 plugin.json 不一致")
+    return manifest
+
+
+def archive_name(manifest, target):
+    return f"{manifest['publisher']}.{manifest['name']}-{manifest['version']}-{target}.tar.gz"
+
+
+def verify(archive, target, author):
     system, arch = TARGETS[target]
     require(archive.stat().st_size <= 32 * 1024 * 1024, "归档超过宿主容量")
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -58,6 +73,8 @@ def verify(archive, target):
         require(len(set(f.name for f in entries)) == len(entries), "存在重复条目")
         files = {f.name: tar.extractfile(f).read() for f in entries}
         manifest = json.loads(files.pop("plugin.json"))
+        for field in ("publisher", "name", "version", "engines", "manifestVersion", "runtime"):
+            require(manifest[field] == author[field], f"包内 {field} 与 plugin.json 不一致")
         package = manifest["package"]
         require(package["target"] == {"os": system, "architecture": arch}, "平台映射错误")
         require(package["protocolVersion"] == 7, "不匹配的插件协议")
@@ -74,8 +91,8 @@ def verify(archive, target):
     return line
 
 
-def package_one(cli, downloads, output, target):
-    manifest = json.loads((ROOT / "plugin.json").read_text())
+def package_one(cli, downloads, output, target, author):
+    manifest = author.copy()
     if TARGETS[target][0] == "windows":
         manifest["main"] += ".exe"
     binary = downloads / ("bin-" + target) / Path(manifest["main"]).name
@@ -86,12 +103,11 @@ def package_one(cli, downloads, output, target):
             dest.parent.mkdir(exist_ok=True, parents=True)
             src = downloads / "page" / dest.name if path.startswith("web/") else ROOT / path
             shutil.copyfile(src, dest)
-        author = staging / "plugin.json"
-        author.write_text(json.dumps(manifest, ensure_ascii=False))
-        subprocess.run([str(cli), "package", "--manifest", str(author), "--binary", str(binary),
+        source = staging / "plugin.json"
+        source.write_text(json.dumps(manifest, ensure_ascii=False))
+        subprocess.run([str(cli), "package", "--manifest", str(source), "--binary", str(binary),
                         "--target", target, "--output-dir", str(output)], check=True)
-    archive = output / f"{manifest['publisher']}.{manifest['name']}-{manifest['version']}-{target}.tar.gz"
-    return verify(archive, target)
+    return verify(output / archive_name(manifest, target), target, author)
 
 
 def main():
@@ -102,7 +118,8 @@ def main():
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    sums = [package_one(args.cli.resolve(), args.artifacts.resolve(), output, target) for target in TARGETS]
+    manifest = load_manifest()
+    sums = [package_one(args.cli.resolve(), args.artifacts.resolve(), output, target, manifest) for target in TARGETS]
     (output / "SHA256SUMS").write_text("\n".join(sums) + "\n")
 
 

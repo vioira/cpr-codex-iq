@@ -25,8 +25,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "::error::测试宿主启动或验收失败，脚本第 $LINENO 行"' ERR
 
-export IQ_TEST_ADMIN="Aa9-$(openssl rand -hex 16)"
-export POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+IQ_TEST_ADMIN="Aa9-$(openssl rand -hex 16)"
+POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+export IQ_TEST_ADMIN POSTGRES_PASSWORD
 redis_password="$(openssl rand -hex 20)"
 echo "::add-mask::$IQ_TEST_ADMIN"
 echo "::add-mask::$POSTGRES_PASSWORD"
@@ -74,5 +75,8 @@ for _ in {1..90}; do
 done
 curl --fail --silent --show-error http://127.0.0.1:28382/readyz >/dev/null
 
-node tests/integration.mjs dist/*-x86_64-unknown-linux-gnu.tar.gz
-node tests/browser.mjs
+source_kind="${1:-upload}"
+node tests/integration.mjs dist/*-x86_64-unknown-linux-gnu.tar.gz "$source_kind"
+if [[ "$source_kind" == upload ]]; then
+  node tests/browser.mjs
+fi

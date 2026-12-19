@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { connect, eventually, mock } from './host.mjs'
 
-const api = await connect(process.argv[2])
+const api = await connect(process.argv[2], process.argv[3])
 const state = await api.idle()
 const defaultConfig = { reset: true, delay: 90, openDelay: 0, wrong: '', fail: '', noUsage: false }
 const configure = patch => mock({ ...defaultConfig, ...patch })

@@ -1,5 +1,6 @@
 # Codex 账号测评
 
+[![最新稳定版](https://img.shields.io/github/v/release/vioira/cpr-codex-iq)](https://github.com/vioira/cpr-codex-iq/releases/latest)
 [![GitHub Actions](https://github.com/vioira/cpr-codex-iq/actions/workflows/build.yml/badge.svg)](https://github.com/vioira/cpr-codex-iq/actions/workflows/build.yml)
 
 适用于 [codex-proxy-rs](https://github.com/zyycn/codex-proxy-rs) 的独立插件。直接在管理台挑选题目、客户端密钥、模型、推理强度与账号，按选中顺序执行。可在不同页面或浏览器继续查看同一实例的进度。
@@ -10,9 +11,21 @@
 
 ## 下载和安装
 
-1. 登录 GitHub，打开 [Build plugin](https://github.com/vioira/cpr-codex-iq/actions/workflows/build.yml)，选择最近成功的 `main` 构建，在 **Artifacts** 中下载 **codex-iq-packages**。
-2. 解开外层 ZIP。按运行 **codex-proxy-rs 服务进程** 的系统和架构选择一个 `.tar.gz`，保留内层压缩包。Docker 部署通常应选 Linux。可用 `SHA256SUMS` 或同名 `.sha256` 文件校验。
-3. 在宿主管理台的插件管理中上传该包，核对摘要、来源与权限，信任安装并启用一个实例。打开 **Codex 账号测评**。
+打开 CPR 管理台的 **插件管理 → 安装插件**。三种方式任选其一，无需登录 GitHub。
+
+| 安装方式 | 操作 |
+| --- | --- |
+| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.0` 固定首版。查询后选择对应平台的包。 |
+| **URL** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)的下载表中复制安装包链接，粘贴到「下载 URL」，选择「无需认证」。 |
+| **上传包** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)下载对应的 `.tar.gz` 并原样上传，无需解压。不要选择 GitHub 自动生成的 Source code 源码包。 |
+
+例如，Linux x86_64 的 `v0.1.0` 固定下载地址为
+
+```text
+https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.0/cpr.codex-iq-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+按 **CPR 服务端** 的系统和架构匹配文件名后缀。Docker 部署以容器为准，通常选 Linux。
 
 | 宿主 | x86_64 / AMD64 | ARM64 / AArch64 |
 | --- | --- | --- |
@@ -20,7 +33,11 @@
 | macOS | `x86_64-apple-darwin` | `aarch64-apple-darwin` |
 | Windows | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` |
 
-基于 `v3.67.0` 的插件 SDK、协议 7 和管理页桥接 v2。插件使用 `trustedProcess`，可执行本机代码，安装前请核对发布者和包摘要。无需为本插件部署额外服务或设置明文密钥。宿主自身需配置可用的客户端密钥及 OpenAI 账号。
+点击「下一步」，核对插件 ID `cpr.codex-iq`、版本、平台和 SHA-256。同一 Release 的 `checksums.txt` 中，文件名左侧的 64 位十六进制摘要可填入「校验摘要」。插件以宿主身份运行（`trustedProcess`），只在信任来源后确认安装。
+
+适用于 CPR `>=3.67.0, <4.0.0`，使用协议 7 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
+
+已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.0`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
 
 ## 使用
 
@@ -42,6 +59,8 @@
 RP040 原图受 [RePAIR 数据许可](https://zenodo.org/records/15800029) 约束，包内不附带。已有合法使用授权且允许发送给所选上游时，可在庞贝题中导入匹配的 `question.png`。插件验证文件大小和 SHA-256，只在进程内存中保留，重启后需重新导入。[评测数据](https://codexradar.com/data/pompeii-rp040-comparison.json) 中的争议边 CD、DF、EI 不计入 RP040 得分。
 
 ## 构建和数据
+
+发布稳定版时，同步更新 `plugin.json`、`backend/Cargo.toml`、前端和测试包的版本及锁文件，提交后推送对应的 `vX.Y.Z` 标签。普通分支构建、PR 和手动运行仅做构建与验收。标签构建通过后自动发布六个独立安装包及 `checksums.txt`，再用两个全新的 Linux x64 宿主分别从 URL 和 GitHub 安装并运行集成测试。
 
 [GitHub Actions](.github/workflows/build.yml) 负责构建管理页和六种原生二进制，运行测试并生成安装包。宿主仓库固定在 [v3.67.0](https://github.com/zyycn/codex-proxy-rs/tree/v3.67.0)。使用[官方打包工具](https://github.com/zyycn/codex-proxy-rs/blob/v3.67.0/backend/apps/plugin-cli/README.md)，构建时用[小补丁](scripts/plugin-cli-platforms.patch) 补齐 Intel Mac 和 Windows 两个架构的目标映射。校验步骤逐个检查 ELF、Mach-O 或 PE 文件头、协议版本、入口、清单和文件摘要。
 

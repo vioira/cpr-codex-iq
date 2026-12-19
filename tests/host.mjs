@@ -1,7 +1,8 @@
 // 只连接集成测试启动的回环宿主，不接受外部网关地址。
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
 export const origin = 'http://127.0.0.1:28382'
@@ -51,7 +52,30 @@ async function call(...args) {
   return body
 }
 
-async function fixtures(archive) {
+async function releaseLocation(kind, archive, version) {
+  const repository = process.env.GITHUB_REPOSITORY
+  const tag = process.env.GITHUB_REF_NAME
+  const asset = basename(archive)
+  assert.ok(repository)
+  assert.equal(tag, 'v' + version)
+  if (kind === 'url')
+    return { kind, url: `https://github.com/${repository}/releases/download/${tag}/${asset}` }
+
+  assert.equal(kind, 'github')
+  const expected = (await readdir(dirname(archive))).filter(name => name.endsWith('.tar.gz'))
+  expected.push('checksums.txt')
+  for (const selected of [null, tag]) {
+    const release = await call('/api/admin/plugins/releases/query', {
+      query: { repository, tag: selected, allowPrerelease: false },
+    })
+    assert.equal(release.tag, tag)
+    assert.equal(release.prerelease, false)
+    assert.deepEqual(release.assets.map(a => a.name).sort(), expected.sort())
+  }
+  return { kind, repository, tag, asset, allow_prerelease: false }
+}
+
+async function fixtures(archive, source) {
   const list = await call('/api/admin/accounts?page=1&pageSize=30&provider=openai')
   assert.equal(list.items.length, 0, '仅允许在空白的临时宿主上写入测试数据')
   await call('/api/admin/client-keys/create', {
@@ -69,18 +93,29 @@ async function fixtures(archive) {
   }
   const bytes = await readFile(archive)
   const sha = createHash('sha256').update(bytes).digest('hex')
-  const path = '/api/admin/plugins/artifacts/upload'
-  const result = await call(path + '/verify', bytes, true)
-  assert.equal(result.metadata.sha256, sha)
-  assert.equal(result.metadata.pluginId, 'cpr.codex-iq')
-  await call(path + '?sha256=' + sha, bytes, true)
+  const { version } = JSON.parse(await readFile(new URL('../plugin.json', import.meta.url), 'utf8'))
+  const path = '/api/admin/plugins/artifacts'
+  const location = source === 'upload' ? null : await releaseLocation(source, archive, version)
+  const { metadata } = location
+    ? await call(path + '/verify', { location })
+    : await call(path + '/upload/verify', bytes, true)
+  assert.equal(metadata.sha256, sha)
+  assert.equal(metadata.pluginId, 'cpr.codex-iq')
+  assert.equal(metadata.version, version)
+  const result = location
+    ? await call(path + '/install', { pluginId: metadata.pluginId, version, location: { ...location, sha256: sha } })
+    : await call(path + '/upload?sha256=' + sha, bytes, true)
+  assert.equal(result.artifact.source.kind, source)
+  assert.equal(result.artifact.metadata.sha256, sha)
+  assert.ok(result.artifact.acceptedAt)
+  console.log(`✓ ${source} 安装 cpr.codex-iq ${version}，SHA-256 ${sha}`)
 }
 
-export async function connect(archive) {
+export async function connect(archive, source = 'upload') {
   assert.ok(process.env.IQ_TEST_ADMIN, '未设置测试宿主密码')
   await call('/api/auth/login', { mode: 'admin', password: process.env.IQ_TEST_ADMIN })
   if (archive)
-    await fixtures(archive)
+    await fixtures(archive, source)
   const target = await eventually('管理页注册', async () => {
     const extensions = await call('/api/admin/plugins/extensions')
     return extensions.find(e => e.pages.some(p => p.id === 'codex-iq'))?.target
