@@ -5,10 +5,10 @@ import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 
 const models = ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.3-codex']
-const samples = JSON.parse(readFileSync(new URL('../frontend/tests/modeltrace-sample.json', import.meta.url), 'utf8'))
+const samples = JSON.parse(readFileSync(new URL('./dubias-sample.json', import.meta.url), 'utf8'))
 let running = 0
 const log = []
-const config = { delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0 }
+const config = { third: '', delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0 }
 
 function answer(text, name) {
   if (text.includes('苹果味')) {
@@ -21,9 +21,9 @@ function answer(text, name) {
     const edges = 'AD AF AH AI AB BE BF BI CD CE CG CI DG DH DI EI'.split(' ').map(([a,b]) => ({a, b}))
     return ['pompeii', JSON.stringify({edges})]
   }
-  const count = Number(text.match(/(\d+) 个 1 到 355/)?.[1]) || 0
-  const index = [309, 321, 337].indexOf(count)
-  return ['fingerprint', samples[index] || '无效采样数量']
+  const index = log.filter(e => e.name === name && e.question === 'fingerprint').length % 3
+  const extra = index === 2 && config.third === 'long' ? ' '.repeat(65536) : ''
+  return ['fingerprint', samples[index] + extra, index + 1]
 }
 
 const server = createServer(async (req, res) => {
@@ -45,8 +45,8 @@ const server = createServer(async (req, res) => {
   if (url.pathname.endsWith('/models'))
     return json({object:'list',data:models.map(id => ({id,object:'model',owned_by:'local',created:1700000000}))})
   if (!url.pathname.endsWith('/responses')) return json({error:{message:'Unknown mock endpoint'}},404)
-  const [question, text] = answer(JSON.stringify(params.input),name)
-  const entry = { name, question, model:params.model, effort:params.reasoning?.effort, image:JSON.stringify(params.input).includes('data:image/'), running:++running, start:Date.now() }
+  const [question, text, round] = answer(JSON.stringify(params.input),name)
+  const entry = { name, question, round, model:params.model, effort:params.reasoning?.effort, image:JSON.stringify(params.input).includes('data:image/'), running:++running, start:Date.now() }
   log.push(entry)
   res.on('close', () => {
     --running
@@ -54,7 +54,7 @@ const server = createServer(async (req, res) => {
     entry.aborted = !res.writableEnded
   })
   const current = {...config}
-  if (name === current.fail) return json({error:{message:'Mock unavailable',type:'invalid_request_error',code:'invalid_request_error'}},400)
+  if (name === current.fail || (round === 3 && current.third === 'fail')) return json({error:{message:'Mock unavailable',type:'invalid_request_error',code:'invalid_request_error'}},400)
   if (current.openDelay) await wait(current.openDelay)
   if (res.destroyed) return
   res.writeHead(200, {'content-type':'text/event-stream','cache-control':'no-cache'})
@@ -71,7 +71,7 @@ const server = createServer(async (req, res) => {
   const ref = {item_id:msg.id,output_index:0,content_index:0}
   const part = {type:'output_text',text:'',annotations:[]}
   send('response.content_part.added',{...ref,part})
-  const size = Math.ceil(text.length/4)
+  const size = round === 3 && current.third === 'long' ? 512 : Math.ceil(text.length/4)
   for(let i=0; i<text.length;i+=size){
     await wait(current.delay)
     if (res.destroyed) return

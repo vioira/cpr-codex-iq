@@ -73,8 +73,4 @@ export const api = {
       reader.readAsDataURL(new Blob([image], { type: 'image/jpeg' }))
     })
   },
-  bank: async () => {
-    const parts = await Promise.all([0, 1, 2].map(index => request(`bank/${index}`)))
-    return JSON.parse(await new Blob(parts).text()) as unknown
-  },
 }

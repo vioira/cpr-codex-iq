@@ -100,10 +100,15 @@ onMounted(load)
       <p v-if="job.status !== 'completed' || job.slot === null" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
         {{ job.summary }}
       </p>
-      <button type="button" class="inline-flex w-fit items-center gap-2 font-emphasis text-z-primary-text" :aria-expanded="showPrompt" @click="showPrompt = !showPrompt">
+      <button v-if="job.spec.question !== 'fingerprint' || report?.samples.length" type="button" class="inline-flex w-fit items-center gap-2 font-emphasis text-z-primary-text" :aria-expanded="showPrompt" @click="showPrompt = !showPrompt">
         <BookOpen :size="16" aria-hidden="true" />{{ showPrompt ? '收起题目' : '查看题目' }}
       </button>
-      <Prompts v-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" />
+      <div v-if="showPrompt && job.spec.question === 'fingerprint'" class="grid gap-3 rounded-z-lg bg-z-fill-alter p-4">
+        <p v-for="(item, i) in report?.samples" :key="i" class="wrap-anywhere">
+          <b>第 {{ i + 1 }} 轮 · {{ item.expectedCount }} 个整数</b> {{ item.prompt || '旧版记录未保存题面' }}
+        </p>
+      </div>
+      <Prompts v-else-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" />
     </ZCard>
     <ZCard v-if="error" role="alert">
       {{ error }}
@@ -114,7 +119,10 @@ onMounted(load)
     <ZCard v-else-if="job.slot !== null && !report" role="status">
       正在读取报告…
     </ZCard>
-    <ZCard v-if="verdict && report" padding="compact">
+    <ZCard v-if="report?.fingerprint" padding="compact">
+      <FingerprintPanel :analysis="report.fingerprint" />
+    </ZCard>
+    <ZCard v-else-if="verdict && report" padding="compact">
       <div v-if="verdict.kind === 'candy'" class="grid gap-2 leading-relaxed">
         <h3 class="text-base font-bold">
           回答 {{ verdict.answer }} 颗 · 参考答案 21 颗
@@ -125,7 +133,9 @@ onMounted(load)
         </p>
       </div>
       <Artwork v-else-if="verdict.kind === 'pelican' && sample" :text="sample.text" />
-      <FingerprintPanel v-else-if="verdict.kind === 'fingerprint'" :report="report" />
+      <p v-else-if="verdict.kind === 'fingerprint'">
+        未保存 Dubias 评分，可查看原始采样或重新测试。
+      </p>
       <div v-else-if="verdict.kind === 'pompeii'" class="grid gap-3">
         <h3 class="text-base font-bold">
           {{ job.spec.rp040 ? 'RP040 v3' : '花园壁画' }} · F1 {{ verdict.score.toFixed(2) }}%
@@ -158,6 +168,9 @@ onMounted(load)
         <ZSegmented v-if="rounds.length > 1" v-model="round" size="small" aria-label="采样轮次" :options="rounds" />
         <CopyText :value="sample.text" label="复制回答" />
       </div>
+      <p v-if="sample.truncated" class="text-z-warning-text">
+        正文超出保存上限，仅保留前段。评分最多使用本轮请求数量的整数。
+      </p>
       <pre class="cp-scrollbar max-h-96 overflow-auto rounded-z-lg bg-z-fill-alter p-4 font-mono leading-relaxed wrap-anywhere whitespace-pre-wrap">{{ sample.text || '本次没有收到正文' }}</pre>
       <div class="flex flex-wrap gap-x-4 gap-y-1 text-z-sm text-z-text-secondary">
         <span>首段文字 {{ duration(sample.firstTextMs) }}</span>

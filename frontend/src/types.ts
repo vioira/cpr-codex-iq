@@ -84,6 +84,8 @@ export interface Sample {
   elapsedMs: number
   firstTextMs: number | null
   expectedCount: number | null
+  prompt?: string
+  truncated?: boolean
 }
 
 export type Verdict
@@ -92,7 +94,16 @@ export type Verdict
     | { kind: 'review', reason: string }
     | { kind: 'pompeii', score: number, correct: string[], extra: string[], missing: string[], ignored: string[] }
 
+export interface Fingerprint {
+  decision: 'scored' | 'partial' | 'unscorable' | 'not_model'
+  results: { model: string, display_name: string, score: number, probability: number | null }[]
+  counts: number[]
+  used: number
+  builtAt: string
+}
+
 export interface Report {
+  fingerprint?: Fingerprint
   id: number
   verdict: Verdict | null
   samples: Sample[]

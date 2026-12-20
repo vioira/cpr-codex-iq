@@ -99,6 +99,9 @@ impl Queue {
                 Next::Run(job, mut stop) => {
                     let mut report = Report::new(job.id);
                     let outcome = self.test(host, &job, &mut stop, &mut report).await;
+                    if job.spec.question == Question::Fingerprint && !*stop.borrow() {
+                        report.fingerprint = crate::fingerprint::analyze(&report.samples).await;
+                    }
                     let retire = outcome.as_ref().is_err_and(|f| f.retire);
                     self.finish(&store, job.id, report, outcome).await?;
                     if retire {
@@ -159,7 +162,8 @@ impl Queue {
         catalog::select(host, &job.spec, std::slice::from_ref(&job.account.id))
             .await
             .map_err(gateway::explain)?;
-        for (index, prompt) in exam::prompts(job.spec.question).iter().enumerate() {
+        let rounds = exam::rounds(job.spec.question)?;
+        for (index, round) in rounds.into_iter().enumerate() {
             if *stop.borrow() {
                 return Err(String::from("已取消").into());
             }
@@ -173,19 +177,26 @@ impl Queue {
                 }
             };
             progress(0);
-            let body = exam::request_body(job, prompt, self.rp040.get().map(String::as_str))
+            let body = exam::request_body(job, &round.prompt, self.rp040.get().map(String::as_str))
                 .ok_or_else(|| String::from("请重新导入 RP040 题图"))?;
             let mut sample = Sample::default();
             if job.spec.question == Question::Fingerprint {
-                sample.expected_count = Some(exam::COUNTS[index]);
+                sample.expected_count = round.expected_count;
+                sample.prompt = Some(round.prompt);
             }
             let start = Instant::now();
             let outcome = gateway::execute(host, job, body, &mut sample, stop, progress).await;
+            sample.complete = outcome.is_ok();
             sample.elapsed_ms = start.elapsed().as_millis() as u64;
             if !sample.request_id.is_empty() {
                 report.samples.push(sample);
             }
-            outcome?;
+            if let Err(mut failure) = outcome {
+                if job.spec.question == Question::Fingerprint {
+                    failure.reason = format!("第 {} 轮 · {}", index + 1, failure.reason);
+                }
+                return Err(failure);
+            }
         }
         Ok(())
     }
@@ -209,6 +220,7 @@ impl Queue {
         let complete = outcome.is_ok() && job.status != Status::Cancelling;
         report.summarize(&mut job, complete);
         if job.status == Status::Cancelling {
+            report.fingerprint = None;
             job.status = Status::Cancelled;
             job.summary = "已停止测试".into();
         } else if let Err(failure) = outcome {

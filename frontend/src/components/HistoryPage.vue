@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import type { Job } from '../types'
 import { ZButton, ZCard, ZEmpty, ZIconButton, ZInput, ZPagination, ZSelect } from '@codex-proxy/ui'
 import { ArrowLeft, ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useDesk } from '../desk'
 import { amount, efforts, formatTime, jobTime, questionLabel, questions, statuses, topics, totalTokens } from '../display'
-import { analyze, clearAnalyses } from '../fingerprint'
 import CopyText from './CopyText.vue'
 import ResultTag from './ResultTag.vue'
 
@@ -45,50 +43,22 @@ const matched = computed(() => {
   })
 })
 const visible = computed(() => matched.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
-const copying = ref('')
 const selectedIds = computed(() => matched.value.map(job => job.id).join(','))
 const completed = computed(() => matched.value.filter(j => j.status === 'completed').length)
 const failed = computed(() => matched.value.filter(j => j.status === 'failed').length)
-async function summary() {
-  const jobs = matched.value
-  const scope = selectedIds.value
-  const rows = []
-  try {
-    for (const [index, job] of jobs.entries()) {
-      if (scope !== selectedIds.value)
-        throw new Error('筛选范围已变化')
-      copying.value = `整理 ${index + 1} / ${jobs.length}`
-      rows.push({
-        账号: job.account.name,
-        题目: questionLabel(job),
-        请求模型: job.spec.model,
-        返回模型: job.observedModel,
-        推理强度: job.spec.effort,
-        状态: statuses[job.status],
-        结果: await resultText(job),
-        耗时: jobTime(job),
-        用量: job.tokens,
-        时间: formatTime(job.finishedAt, true),
-        批次: job.batch,
-      })
-    }
-    return JSON.stringify(rows, null, 2)
-  }
-  finally {
-    copying.value = ''
-  }
-}
-async function resultText(job: Job) {
-  if (job.spec.question !== 'fingerprint' || job.status !== 'completed' || job.slot === null)
-    return job.summary
-  try {
-    const analysis = await analyze(job.id)
-    return `指纹推测 · ${analysis.label}`
-  }
-  catch {
-    return '指纹结果未能读取'
-  }
-}
+const summary = computed(() => JSON.stringify(matched.value.map(job => ({
+  账号: job.account.name,
+  题目: questionLabel(job),
+  请求模型: job.spec.model,
+  返回模型: job.observedModel,
+  推理强度: job.spec.effort,
+  状态: statuses[job.status],
+  结果: job.summary,
+  耗时: jobTime(job),
+  用量: job.tokens,
+  时间: formatTime(job.finishedAt, true),
+  批次: job.batch,
+})), null, 2))
 watch([keyword, question, status, pageSize], () => page.value = 1)
 watch(() => desk.page, () => confirm.value = undefined)
 watch(() => matched.value.length, n => page.value = Math.max(1, Math.min(page.value, Math.ceil(n / pageSize.value))))
@@ -96,8 +66,7 @@ watch(() => matched.value.length, n => page.value = Math.max(1, Math.min(page.va
 async function clear() {
   if (confirm.value === undefined)
     return
-  if (await desk.clear(confirm.value))
-    clearAnalyses()
+  await desk.clear(confirm.value)
   confirm.value = undefined
 }
 </script>
@@ -109,7 +78,7 @@ async function clear() {
         返回测评
       </ZButton>
       <span class="ml-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
-      <CopyText :key="selectedIds" :value="matched.length ? summary : ''" :label="copying || '复制摘要'" />
+      <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
       <ZButton
         type="danger" variant="text" size="small" :icon="Trash2"
         :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="confirm = desk.snapshot?.revision"

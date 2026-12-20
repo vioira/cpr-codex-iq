@@ -4,6 +4,7 @@ mod api;
 mod catalog;
 mod domain;
 mod exam;
+mod fingerprint;
 mod gateway;
 mod storage;
 mod worker;

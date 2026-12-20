@@ -1,6 +1,6 @@
 use crate::{
     domain::{Account, Action, Effort, HISTORY, Ledger, Question, Spec, Status, Submission},
-    exam::{Report, Sample, Verdict, prompts, request_body, rp040_data},
+    exam::{Report, Sample, Verdict, request_body, rounds, rp040_data},
 };
 
 fn submission(nonce: &str, question: Question, ids: &[&str]) -> Submission {
@@ -162,9 +162,13 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
     )
     .unwrap();
     let mut job = ledger.start().unwrap();
-    let rounds = prompts(job.spec.question);
+    let rounds = rounds(job.spec.question).unwrap();
     assert_eq!(rounds.len(), job.spec.question.calls());
-    for (prompt, count) in rounds.iter().zip([309, 321, 337]) {
+    let mut seen = std::collections::HashSet::new();
+    for round in &rounds {
+        let prompt = &round.prompt;
+        let count = round.expected_count.unwrap();
+        assert!((292..=332).contains(&count) && seen.insert(count));
         assert!(prompt.contains(&count.to_string()));
         let body = request_body(&job, prompt, None).unwrap();
         assert_eq!(body["model"], "gpt-test");
@@ -174,7 +178,7 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
         assert_eq!(body["input"].as_array().unwrap().len(), 1);
     }
     job.spec.effort = Effort::Auto;
-    let body = request_body(&job, &rounds[0], None).unwrap();
+    let body = request_body(&job, &rounds[0].prompt, None).unwrap();
     assert!(body.get("reasoning").is_none());
     job.spec.question = Question::Pompeii;
     job.spec.rp040 = true;
@@ -274,4 +278,23 @@ fn exhaustive_candy_inventory_proves_the_minimum() {
             assert!(round + star >= 21 || fails);
         }
     }
+}
+
+#[test]
+fn legacy_fingerprint_report_preserves_original_samples() {
+    let report: Report = serde_json::from_value(serde_json::json!({
+        "id": 10,
+        "verdict": {"kind": "fingerprint"},
+        "samples": [{
+            "requestId": "req_old", "observedModel": null, "text": "1,2,3",
+            "tokens": {"input": 5, "output": 3, "reasoning": null},
+            "elapsedMs": 100, "firstTextMs": 10, "expectedCount": 309
+        }]
+    }))
+    .unwrap();
+    assert!(report.fingerprint.is_none());
+    assert!(matches!(report.verdict, Some(Verdict::Fingerprint)));
+    assert_eq!(report.samples[0].text, "1,2,3");
+    assert!(!report.samples[0].truncated);
+    assert!(report.samples[0].prompt.is_none());
 }

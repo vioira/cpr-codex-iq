@@ -4,7 +4,7 @@ import { connect, eventually, mock } from './host.mjs'
 
 const api = await connect(process.argv[2], process.argv[3])
 const state = await api.idle()
-const defaultConfig = { reset: true, delay: 90, openDelay: 0, wrong: '', fail: '', noUsage: false }
+const defaultConfig = { reset: true, third: '', delay: 90, openDelay: 0, wrong: '', fail: '', noUsage: false }
 const configure = patch => mock({ ...defaultConfig, ...patch })
 const submit = data => api('submit', data)
 const conflict = async (payload) => {
@@ -59,7 +59,12 @@ assert.ok(log.at(-1).image)
 const report = j => api('report', { id: j.id })
 const fp = await report(mixed.history[2])
 assert.equal(fp.verdict.kind, 'fingerprint')
-assert.deepEqual(fp.samples.map(s => s.expectedCount), [309, 321, 337])
+assert.equal(new Set(fp.samples.map(s => s.expectedCount)).size, 3)
+assert.ok(fp.samples.every(s => s.expectedCount >= 292 && s.expectedCount <= 332 && s.prompt.includes(s.expectedCount)))
+assert.equal(fp.fingerprint.decision, 'scored')
+assert.equal(fp.fingerprint.results[0].model, 'gpt-5.4')
+assert.equal(fp.fingerprint.used, 3)
+assert.deepEqual(fp.fingerprint.counts, [218, 233, 247])
 assert.equal(new Set(fp.samples.map(s => s.requestId)).size, 3)
 assert.equal(mixed.history[2].tokens.input, 3 * 194)
 assert.equal((await report(mixed.history[1])).verdict.kind, 'pelican')
@@ -68,6 +73,30 @@ assert.equal(puzzle.verdict.score, 93.75)
 assert.deepEqual(puzzle.verdict.extra, ['AB'])
 assert.deepEqual(puzzle.verdict.missing, ['FI'])
 console.log('✓ 指纹整组串行、SVG、真实图片输入、庞贝 F1 和自动强度')
+
+await configure({ delay: 8, third: 'long' })
+await submit(api.batch('fingerprint', [0]))
+const longJob = (await api.idle()).history[0]
+const longReport = await report(longJob)
+assert.equal(longJob.status, 'completed')
+assert.equal(longJob.tokens.output, 3 * 486)
+assert.equal(longReport.samples[2].truncated, true)
+assert.equal(longReport.samples[2].text.length, 48 * 1024)
+assert.equal(longReport.fingerprint.decision, 'scored')
+assert.deepEqual((await mock()).log.map(entry => entry.aborted), [false, false, false])
+console.log('✓ 第三轮正文超过保存上限，完整读取响应流和用量，未主动取消')
+
+await configure({ delay: 10, third: 'fail' })
+await submit(api.batch('fingerprint', [1]))
+const partialJob = (await api.idle()).history[0]
+assert.equal(partialJob.status, 'failed')
+assert.match(partialJob.summary, /第 3 轮/)
+const partial = (await report(partialJob)).fingerprint
+assert.equal(partial.decision, 'partial')
+assert.equal(partial.used, 2)
+assert.ok(partial.results.every(r => r.probability === null))
+assert.equal((await mock()).log.length, 3)
+console.log('✓ 第三轮上游失败，保留前两轮排名，不重复计费或显示概率')
 
 await configure({ delay: 350 })
 const batch = await submit(api.batch('fingerprint', [0, 1, 2]))

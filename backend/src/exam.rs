@@ -15,7 +15,6 @@ const PELICAN: &str = "请画一只正在骑自行车的鹈鹕。让鸟的长嘴
 
 const POMPEII: &str = r#"图中是同一幅庞贝壁画的 9 块碎片 A 到 I。它们的方向与比例保持不变，位置被打乱。根据断口与图案的连续性，找出原画上直接接壤、共享一段边界的所有碎片对。仅在一个点接触不算。不要把题图的摆放位置当作关系。只返回 JSON 对象，格式为 {"edges":[{"a":"A","b":"B"}]}。每对使用两个不同的大写字母，按字母顺序排列，每对只写一次。示例仅用于说明格式。"#;
 
-pub const COUNTS: [usize; 3] = [309, 321, 337];
 pub const PUZZLE: &[u8] = include_bytes!("../../assets/pompeii.jpg");
 pub const SOLUTION: &[u8] = include_bytes!("../../assets/pompeii-key.jpg");
 const RP040_HASH: &str = "7d5e430b74c371bf1e8c221c6e8080a0e7b486d0567ff012486e27ecf83e3c44";
@@ -28,22 +27,32 @@ pub fn rp040_data(bytes: &[u8]) -> Option<String> {
         .then(|| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
-pub fn prompts(question: Question) -> Vec<String> {
-    let prompt = match question {
+pub struct Round {
+    pub prompt: String,
+    pub expected_count: Option<usize>,
+}
+
+pub fn rounds(question: Question) -> Result<Vec<Round>, String> {
+    let text = match question {
         Question::Candy => CANDY,
         Question::Pelican => PELICAN,
         Question::Pompeii => POMPEII,
         Question::Fingerprint => {
-            return COUNTS.into_iter().zip([
-                "独立完成这次数值选择",
-                "逐项记录你的直觉选择",
-                "请完成一轮无语义整数取值",
-            ]).map(|(count, opening)| format!(
-                "{opening}。请凭第一反应依次给出 {count} 个 1 到 355 之间（含两端）的整数。每次只选择当前位置，允许偶然重复，不回改或排序。不使用连续计数、等差数列、周期或重复区块等模式。直接作答，不得使用代码、计算器、外部随机数或其他工具。仅输出这些整数，用英文逗号隔开，从第一个数开始，不加说明。"
-            )).collect()
+            let probes = dubias_offline::generate_challenges(question.calls())
+                .map_err(|_| String::from("无法生成指纹采样题目"))?;
+            return Ok(probes
+                .into_iter()
+                .map(|probe| Round {
+                    prompt: probe.prompt,
+                    expected_count: Some(probe.expected_count as usize),
+                })
+                .collect());
         }
     };
-    vec![prompt.to_owned()]
+    Ok(vec![Round {
+        prompt: text.to_owned(),
+        expected_count: None,
+    }])
 }
 
 pub fn request_body(job: &Job, prompt: &str, rp040: Option<&str>) -> Option<Value> {
@@ -79,6 +88,12 @@ pub struct Sample {
     pub tokens: Tokens,
     pub elapsed_ms: u64,
     pub first_text_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(skip)]
+    pub complete: bool,
     pub expected_count: Option<usize>,
 }
 
@@ -108,6 +123,8 @@ pub struct Report {
     pub id: u64,
     pub samples: Vec<Sample>,
     pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<crate::fingerprint::Fingerprint>,
 }
 
 impl Report {
@@ -116,6 +133,7 @@ impl Report {
             id,
             samples: Vec::new(),
             verdict: None,
+            fingerprint: None,
         }
     }
 
@@ -150,7 +168,10 @@ impl Report {
         job.summary = match &verdict {
             Verdict::Candy { correct: true, .. } => "正确 · 21 颗".to_owned(),
             Verdict::Candy { answer, .. } => format!("错误 · {answer} 颗"),
-            Verdict::Fingerprint => "已完成 3 轮采样".to_owned(),
+            Verdict::Fingerprint => self
+                .fingerprint
+                .as_ref()
+                .map_or_else(|| "评分不可用，请查看采样".to_owned(), |fp| fp.summary()),
             Verdict::Pelican => "查看 SVG".to_owned(),
             Verdict::Pompeii { score, .. } => format!("F1 · {score:.1}%"),
             Verdict::Review { .. } => "待人工核对".to_owned(),

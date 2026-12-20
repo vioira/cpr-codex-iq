@@ -13,6 +13,7 @@ pub(super) struct Answer<'a> {
     start: Instant,
     pub(super) chars: usize,
     remaining: usize,
+    fingerprint: bool,
 }
 
 impl<'a> Answer<'a> {
@@ -21,20 +22,40 @@ impl<'a> Answer<'a> {
             sample,
             start,
             chars: 0,
+            fingerprint: question == Question::Fingerprint,
             remaining: 144 * 1024 / question.calls(),
         }
     }
 
     fn append(&mut self, text: &str) -> Result<(), String> {
-        if text.is_empty() {
+        if text.is_empty() || self.sample.truncated {
             return Ok(());
         }
-        // 按 JSON 转义后的字节数计入整份报告的存储上限
+        // 报告限制只约束留存的正文，不能在模型仍输出时主动关闭指纹流。
         let encoded = serde_json::to_vec(text).map_err(|_| "回答编码失败")?.len() - 2;
-        self.remaining = self
-            .remaining
-            .checked_sub(encoded)
-            .ok_or("模型输出超过保存上限，已停止读取")?;
+        let text = if encoded <= self.remaining {
+            self.remaining -= encoded;
+            text
+        } else if self.fingerprint {
+            self.sample.truncated = true;
+            // 仅超限的最后一块需要逐字符检查 JSON 转义开销。
+            let mut end = 0;
+            for c in text.chars() {
+                let size = match c {
+                    '"' | '\\' | '\n' | '\r' | '\t' | '\x08' | '\x0c' => 2,
+                    '\x00'..='\x1f' => 6,
+                    _ => c.len_utf8(),
+                };
+                if size > self.remaining {
+                    break;
+                }
+                self.remaining -= size;
+                end += c.len_utf8();
+            }
+            &text[..end]
+        } else {
+            return Err("模型输出超过保存上限，已停止读取".into());
+        };
         self.sample
             .first_text_ms
             .get_or_insert_with(|| self.start.elapsed().as_millis() as u64);
@@ -214,5 +235,30 @@ mod tests {
         );
         assert!(answer.append(&"\n".repeat(75 * 1024)).is_err());
         assert_eq!(answer.sample.text, "<svg/>");
+    }
+
+    #[test]
+    fn fingerprint_limits_storage_but_consumes_late_usage() {
+        let mut sample = Sample::default();
+        let mut answer = Answer::new(&mut sample, Instant::now(), Question::Fingerprint);
+        answer.append(&"1".repeat(48 * 1024 - 5)).unwrap();
+        answer.append(r"\数好").unwrap();
+        answer.append("2").unwrap();
+        answer
+            .wire(
+                &json!({"type":"response.completed","response":{
+                    "usage":{"output_tokens":8000}
+                }}),
+                false,
+            )
+            .unwrap();
+        assert!(answer.finish().is_ok());
+        assert!(sample.truncated);
+        assert!(sample.text.ends_with(r"\数"));
+        assert_eq!(
+            serde_json::to_vec(&sample.text).unwrap().len(),
+            48 * 1024 + 2
+        );
+        assert_eq!(sample.tokens.output, Some(8000));
     }
 }

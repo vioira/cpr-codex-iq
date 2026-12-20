@@ -21,11 +21,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
 
 const JSON: &str = "application/json";
-const BINARY: &str = "application/octet-stream";
-const BANK: &[u8] = include_bytes!("../../assets/unified_bank.json");
-const PARTS: [&str; 3] = ["api/bank/0", "api/bank/1", "api/bank/2"];
-const PART_SIZE: usize = BANK.len().div_ceil(PARTS.len());
-const _: () = assert!(PART_SIZE <= 1024 * 1024);
+
+fn prompts(question: Question) -> Result<Vec<String>, Problem> {
+    exam::rounds(question)
+        .map(|rounds| rounds.into_iter().map(|r| r.prompt).collect())
+        .map_err(|reason| Problem(500, reason))
+}
 
 pub fn registration() -> ManagementRegistration {
     let get = |path: &str, content: &str| ManagementRoute {
@@ -44,7 +45,7 @@ pub fn registration() -> ManagementRegistration {
         request_content_types: vec![content.into()],
         response_content_types: vec![JSON.into()],
     };
-    let mut routes = vec![
+    let routes = vec![
         get("api/status", JSON),
         get("api/keys", JSON),
         get("api/questions", JSON),
@@ -58,7 +59,6 @@ pub fn registration() -> ManagementRegistration {
         post("api/clear", JSON),
         post("api/rp040", "image/png"),
     ];
-    routes.extend(PARTS.into_iter().map(|path| get(path, BINARY)));
     ManagementRegistration {
         routes,
         resources: ["web/index.html", "web/app.js", "web/app.css"]
@@ -184,24 +184,13 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
         }
         ("GET", "api/keys") => reply(catalog::keys(host).await?),
         ("GET", "api/questions") => reply(json!({
-            "candy": exam::prompts(Question::Candy),
-            "fingerprint": exam::prompts(Question::Fingerprint),
-            "pelican": exam::prompts(Question::Pelican),
-            "pompeii": exam::prompts(Question::Pompeii),
+            "candy": prompts(Question::Candy)?,
+            "fingerprint": prompts(Question::Fingerprint)?,
+            "pelican": prompts(Question::Pelican)?,
+            "pompeii": prompts(Question::Pompeii)?,
         })),
         ("GET", "api/puzzle") => Ok(bytes(200, "image/jpeg", exam::PUZZLE.to_vec())),
         ("GET", "api/solution") => Ok(bytes(200, "image/jpeg", exam::SOLUTION.to_vec())),
-        ("GET", path) if PARTS.contains(&path) => {
-            let index = PARTS
-                .iter()
-                .position(|&v| v == path)
-                .ok_or_else(|| bad("未知数据段"))?;
-            let part = BANK
-                .chunks(PART_SIZE)
-                .nth(index)
-                .ok_or_else(|| bad("缺少数据段"))?;
-            Ok(bytes(200, BINARY, part.to_vec()))
-        }
         ("POST", path @ ("api/models" | "api/accounts")) => {
             let query: CatalogQuery = decode(body)?;
             let key = &query.client_key_id;

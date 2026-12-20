@@ -2,7 +2,10 @@
 
 mod stream;
 
-use crate::{domain::Job, exam::Sample};
+use crate::{
+    domain::{Job, Question},
+    exam::Sample,
+};
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
     call::host::{
@@ -116,6 +119,7 @@ pub async fn execute(
     let mut answer = stream::Answer::new(sample, start, job.spec.question);
     let mut ended = false;
     let read = async {
+        let mut rejected = None;
         loop {
             let query = ModelStreamReadRequest {
                 stream: opened.stream.clone(),
@@ -133,14 +137,23 @@ pub async fn execute(
                     return Err("响应分块数量不一致".to_owned());
                 }
                 for event in batch.events {
-                    answer.accept(event)?;
+                    // 结束原因可能早于流的 end 标记。保留首个错误，读到宿主确认结束，
+                    // 避免把上游截断、过滤等情况记成客户端取消。
+                    if rejected.is_none()
+                        && let Err(reason) = answer.accept(event)
+                    {
+                        if job.spec.question != Question::Fingerprint {
+                            return Err(reason);
+                        }
+                        rejected = Some(reason);
+                    }
                 }
                 progress(answer.chars);
             } else if chunk.events != 0 || !chunk.end {
                 return Err("收到空响应分块".to_owned());
             }
             if chunk.end {
-                return answer.finish();
+                return rejected.map_or_else(|| answer.finish(), Err);
             }
         }
     };

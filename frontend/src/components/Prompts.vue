@@ -32,7 +32,7 @@ onMounted(load)
     </div>
     <template v-if="desk.prompts">
       <p v-for="(text, index) of desk.prompts[question]" :key="index" class="wrap-anywhere">
-        <b v-if="question === 'fingerprint'">第 {{ index + 1 }} 轮&nbsp; </b>{{ text }}
+        <b v-if="question === 'fingerprint'">示例 {{ index + 1 }}&nbsp; </b>{{ text }}
       </p>
     </template>
     <div v-else-if="error" role="alert">
@@ -48,7 +48,7 @@ onMounted(load)
       仅核对回答的最终数值，证明过程请自行复核
     </p>
     <p v-else-if="question === 'fingerprint'">
-      3 轮独立采样后，使用内置 ModelTrace 参考库在当前页面分析。结果是统计推测，不能证明上游的真实模型身份
+      Dubias 每次随机生成 3 道多语言题目，分别请求 292 至 332 个整数。以上仅为示例，实际题面随报告保存。插件在本地评分，排名不能证明上游身份。
     </p>
     <p v-else-if="question === 'pelican'">
       可从结构、动作协调性与画面表现判断，结果页提供预览和源码
