@@ -32,6 +32,9 @@ def prepare(directory, repository, tag):
         "| 系统 | 架构 | 安装包 |",
         "| --- | --- | --- |",
     ]
+    notes = ROOT / "docs" / "releases" / f"{tag}.md"
+    if notes.is_file():
+        lines[:0] = [notes.read_text().strip(), "", "## 下载与安装", ""]
     for target, (system, arch) in TARGETS.items():
         name = archive_name(manifest, target)
         lines.append(f"| {systems[system]} | {cpus[arch]} | [{name}]({base}/{name}) |")
