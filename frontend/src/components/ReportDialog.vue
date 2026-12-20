@@ -43,8 +43,9 @@ const locked = computed(() => desk.occupied.has(job.value.account.id))
           <ChevronRight :size="17" />
         </ZIconButton>
       </div>
-      <ZButton :icon="RotateCcw" type="primary" :disabled="locked || !!desk.busy" @click="desk.configure(job)">
-        {{ locked ? '账号已在队列' : '复用配置' }}
+      <ZButton type="primary" :disabled="locked || !!desk.busy" @click="desk.configure(job)">
+        <RotateCcw class="hidden min-[320px]:block" :size="15" aria-hidden="true" />
+        {{ locked ? '已在队列' : '复用配置' }}
       </ZButton>
     </template>
   </ZDialog>

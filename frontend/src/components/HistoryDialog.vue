@@ -74,8 +74,8 @@ async function clear() {
 <template>
   <ZDialog v-model="desk.historyOpen" title="全部记录" width="68rem" :draggable="false">
     <div class="grid min-w-0 gap-3 text-z-text">
-      <header class="flex flex-wrap items-center gap-2">
-        <span class="mr-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
+      <header class="flex flex-wrap items-center justify-end gap-2">
+        <span class="mr-auto text-z-sm text-z-text-secondary max-[360px]:basis-full">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
         <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
         <ZButton
           type="danger" variant="text" size="small" :icon="Trash2"

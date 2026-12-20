@@ -259,8 +259,29 @@ try {
   await mock({ hold: [] })
   await parallelism(1).click()
   await eventually('还原默认并行数', async () => (await api('status')).concurrency === 1)
-  assert.deepEqual(errors, [])
   console.log('✓ 键盘选择最大并行数，其他批次补位时保留当前停止确认')
+
+  stage = '历史翻页和小窗口布局'
+  await button('全部记录').click()
+  await history.getByRole('button', { name: '下一页' }).click()
+  await history.getByRole('button', { name: /打开 .* 的详情/ }).first().click()
+  await report.getByText(/^11 \/ \d+$/).waitFor()
+  assert.ok(await report.locator('footer').evaluate(el =>
+    el.firstElementChild.getBoundingClientRect().bottom > el.lastElementChild.getBoundingClientRect().top,
+  ), '详情底部的切换和复用按钮应在同一行')
+  await closeReport()
+  assert.ok(await history.getByRole('button', { name: '2', exact: true }).getAttribute('aria-current'))
+  await page.keyboard.press('Escape')
+  await history.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await row('竹影').waitFor()
+  await fit()
+  assert.ok(await button('开始测试').evaluate(el =>
+    el.getBoundingClientRect().bottom <= el.closest('#app').getBoundingClientRect().bottom,
+  ), '720p 窗口下开始按钮应在首屏内')
+  assert.deepEqual(errors, [])
+  console.log('✓ 第二页记录定位、窄屏操作区和 720p 首屏布局')
 }
 catch (error) {
   console.error(`::error::浏览器验收失败 · ${stage} · ${error.name}`)

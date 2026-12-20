@@ -110,7 +110,7 @@ async function submit() {
 </script>
 
 <template>
-  <ZCard class="flex min-w-0 flex-col" padding="compact" aria-labelledby="account-title">
+  <ZCard class="account-panel flex min-w-0 flex-col" padding="compact" aria-labelledby="account-title">
     <header class="mb-3 flex items-center gap-2">
       <h2 id="account-title" tabindex="-1" class="section-title shrink-0 outline-none">
         选择账号
@@ -287,6 +287,18 @@ async function submit() {
 @media (max-height: 700px) {
   .account-list {
     max-height: 250px;
+  }
+}
+@media (min-width: 880px) and (max-height: 700px) {
+  /* 矮屏下保持提交按钮可见，不让右侧队列的高度把它推到屏幕外。 */
+  .account-panel {
+    align-self: start;
+  }
+  .account-list {
+    max-height: clamp(160px, 100dvh - 24rem, 250px);
+  }
+  .account-row {
+    min-height: 40px;
   }
 }
 </style>
