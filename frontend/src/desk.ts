@@ -1,4 +1,5 @@
 import type { InjectionKey } from 'vue'
+import type { AccountFilter } from './selection'
 import type { AccountPage, Action, Choice, ClientKey, Effort, Job, Prompts, Question, Snapshot, Spec, Submission } from './types'
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import { api, ApiError, errorText } from './api'
@@ -6,6 +7,7 @@ import { nonce, topics } from './display'
 import { availableSelection } from './selection'
 
 const key: InjectionKey<ReturnType<typeof createDesk>> = Symbol('evaluation')
+type Page = 'home' | 'history'
 
 export function useDesk() {
   const value = inject(key)
@@ -21,7 +23,7 @@ export function provideDesk() {
 }
 
 function createDesk() {
-  const historyOpen = ref(false)
+  const page = ref<Page>('home')
   const details = shallowRef<{ jobs: Job[], initialIndex: number }>()
   const snapshot = shallowRef<Snapshot>()
   const prompts = shallowRef<Prompts>()
@@ -35,7 +37,7 @@ function createDesk() {
   const rp040 = ref(false)
   const selection = ref<string[]>([])
   const accountSearch = ref('')
-  const chosenOnly = ref(false)
+  const accountFilter = ref<AccountFilter>('all')
   const catalogBusy = ref(true)
   const catalogError = ref('')
   const syncError = ref('')
@@ -69,6 +71,23 @@ function createDesk() {
   let alive = true
   let serverOffset = 0
   let lastRequest: Submission | undefined
+  let homeScroll = 0
+
+  async function navigate(next: Page) {
+    const app = document.getElementById('app')
+    if (next === 'history')
+      homeScroll = app?.scrollTop ?? 0
+    page.value = next
+    await nextTick()
+    if (next === 'history') {
+      app?.scrollTo({ top: 0 })
+      document.getElementById('history-title')?.focus({ preventScroll: true })
+    }
+    else {
+      app?.scrollTo({ top: homeScroll })
+      document.getElementById('view-history')?.focus({ preventScroll: true })
+    }
+  }
 
   function prune() {
     if (catalogBusy.value)
@@ -192,11 +211,11 @@ function createDesk() {
     question.value = original.question
     rp040.value = original.rp040
     showPrompts.value = false
-    historyOpen.value = false
+    page.value = 'home'
     details.value = undefined
     actionError.value = ''
     accountSearch.value = ''
-    chosenOnly.value = true
+    accountFilter.value = 'selected'
     selection.value = [job.account.id]
     await loadCatalog('all', true)
     if (!catalogError.value && !selection.value.length)
@@ -312,7 +331,8 @@ function createDesk() {
   })
 
   return reactive({
-    historyOpen,
+    page,
+    navigate,
     details,
     openReport,
     snapshot,
@@ -327,7 +347,7 @@ function createDesk() {
     rp040,
     selection,
     accountSearch,
-    chosenOnly,
+    accountFilter,
     catalogBusy,
     catalogError,
     syncError,

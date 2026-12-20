@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ZButton, ZDialog, ZEmpty, ZIconButton, ZInput, ZPagination, ZSelect } from '@codex-proxy/ui'
-import { ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { ZButton, ZCard, ZEmpty, ZIconButton, ZInput, ZPagination, ZSelect } from '@codex-proxy/ui'
+import { ArrowLeft, ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useDesk } from '../desk'
 import { amount, efforts, formatTime, jobTime, questionLabel, questions, statuses, topics, totalTokens } from '../display'
 import CopyText from './CopyText.vue'
 import ResultTag from './ResultTag.vue'
 
 const desk = useDesk()
+const stats = useTemplateRef('stats')
 const page = ref(1)
 const pageSize = ref(10)
 const keyword = ref('')
@@ -63,6 +64,22 @@ watch([keyword, question, status, pageSize], () => page.value = 1)
 watch(() => desk.details, () => confirm.value = undefined)
 watch(() => matched.value.length, n => page.value = Math.max(1, Math.min(page.value, Math.ceil(n / pageSize.value))))
 
+function showTop() {
+  document.getElementById('app')?.scrollTo({ top: 0 })
+}
+
+async function showPage() {
+  showTop()
+  // 翻到末页时「下一页」会被禁用，让 Tab 从新一页的第一条记录继续。
+  await nextTick()
+  stats.value?.focus({ preventScroll: true })
+}
+
+function requestClear() {
+  confirm.value = desk.snapshot?.revision
+  showTop()
+}
+
 async function clear() {
   if (confirm.value === undefined)
     return
@@ -72,21 +89,24 @@ async function clear() {
 </script>
 
 <template>
-  <ZDialog v-model="desk.historyOpen" title="全部记录" width="68rem" :draggable="false">
-    <div class="grid min-w-0 gap-3 text-z-text">
-      <header class="flex flex-wrap items-center justify-end gap-2">
-        <span class="mr-auto text-z-sm text-z-text-secondary max-[360px]:basis-full">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
-        <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
-        <ZButton
-          type="danger" variant="text" size="small" :icon="Trash2"
-          :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="confirm = desk.snapshot?.revision"
-        >
-          清空记录
-        </ZButton>
-      </header>
-      <p v-if="desk.syncError || desk.actionError" class="rounded-z bg-z-error-container p-3 text-z-error-on-container" role="alert">
-        {{ desk.syncError || desk.actionError }}
-      </p>
+  <section class="grid min-w-0" data-page="history" aria-labelledby="history-title">
+    <header class="sticky top-0 z-10 flex flex-wrap items-center gap-2 bg-z-bg-layout pb-3">
+      <ZButton :icon="ArrowLeft" size="small" @click="desk.navigate('home')">
+        返回测评
+      </ZButton>
+      <h1 id="history-title" class="section-title mx-1 outline-none" tabindex="-1">
+        全部记录
+      </h1>
+      <span class="mr-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
+      <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
+      <ZButton
+        type="danger" variant="text" size="small" :icon="Trash2"
+        :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="requestClear"
+      >
+        清空记录
+      </ZButton>
+    </header>
+    <ZCard class="grid min-w-0 gap-4" padding="compact">
       <div v-if="confirm !== undefined" role="alert" class="flex flex-wrap items-center gap-3 rounded-z bg-z-error-container p-3 text-z-error-on-container">
         <span class="mr-auto">将清空全部 {{ desk.history.length }} 条记录及原文，包括筛选外的结果。此操作无法撤销</span>
         <ZButton size="small" @click="confirm = undefined">
@@ -101,7 +121,8 @@ async function clear() {
         <ZSelect v-model="question" :options="questionChoices" aria-label="筛选题目" />
         <ZSelect v-model="status" :options="statusChoices" aria-label="筛选状态" />
       </div>
-      <p v-if="matched.length" class="flex flex-wrap gap-x-4 gap-y-1 text-z-sm text-z-text-secondary" role="status">
+      <p v-if="matched.length" ref="stats" class="history-stats flex flex-wrap gap-x-4 gap-y-1 text-z-sm text-z-text-secondary" role="status" tabindex="-1">
+        <span v-if="matched.length > pageSize" class="sr-only">第 {{ page }} 页</span>
         <span>匹配 {{ matched.length }} 条</span>
         <span>已完成 {{ completed }}</span>
         <span v-if="failed" class="text-z-error-text">执行失败 {{ failed }}</span>
@@ -147,9 +168,12 @@ async function clear() {
           </div>
         </div>
       </div>
-      <ZPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="matched.length" />
-    </div>
-  </ZDialog>
+      <ZPagination
+        v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="matched.length"
+        @current-change="showPage" @size-change="showPage"
+      />
+    </ZCard>
+  </section>
 </template>
 
 <style scoped>
@@ -161,6 +185,13 @@ async function clear() {
 @media (max-width: 767px) {
   .history-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 928px) {
+  /* 给宿主默认靠左的悬浮菜单留出空间。 */
+  .history-grid,
+  .history-stats {
+    padding-inline: 32px 4px;
   }
 }
 </style>

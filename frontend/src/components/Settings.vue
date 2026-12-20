@@ -39,7 +39,7 @@ async function onFile() {
 </script>
 
 <template>
-  <ZCard padding="compact" class="grid gap-3.5" aria-label="测试设置">
+  <ZCard padding="compact" class="grid min-w-0 gap-3 py-3" aria-label="测试设置">
     <div class="settings">
       <div class="control">
         <span id="key-label">API 密钥</span>
@@ -108,11 +108,12 @@ async function onFile() {
 
 .control {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .control > span {
+  font-size: var(--z-font-size-sm);
   font-weight: 650;
   line-height: 1.4;
 }

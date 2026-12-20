@@ -1,0 +1,138 @@
+diff --git a/frontend/src/router/plugin.ts b/frontend/src/router/plugin.ts
+index 905bddd..2d025f7 100644
+--- a/frontend/src/router/plugin.ts
++++ b/frontend/src/router/plugin.ts
+@@ -1,4 +1,10 @@
+ import type { PluginManagementPage, PluginManagementView } from '@/api'
+
++// 外部地址由管理台固定，插件提供的标题和描述始终按纯文本渲染。
++export function pluginTitleHref(page?: PluginManagementPage | null) {
++  if (page?.id === 'codex-iq' && page.title === 'Codex 账号测评')
++    return 'https://github.com/vioira/cpr-codex-iq'
++}
++
+ export function pluginPageLocation(
+   view: PluginManagementView,
+diff --git a/frontend/src/views/plugins/components/plugin-management-frame/bridge-contract.ts b/frontend/src/views/plugins/components/plugin-management-frame/bridge-contract.ts
+index ee5c1f8..128afd4 100644
+--- a/frontend/src/views/plugins/components/plugin-management-frame/bridge-contract.ts
++++ b/frontend/src/views/plugins/components/plugin-management-frame/bridge-contract.ts
+@@ -60,5 +60,5 @@ export interface PluginHostBridge {
+   readonly version: typeof PLUGIN_MANAGEMENT_BRIDGE_VERSION
+   readonly plugin: Readonly<{ name: string }>
+-  readonly page: Readonly<{ id: string, title: string }>
++  readonly page: Readonly<{ id: string, title: string, titleHref?: string }>
+   readonly theme: 'light' | 'dark'
+   request: (input: PluginManagementRequest) => Promise<PluginManagementReply>
+@@ -81,5 +81,5 @@ export interface PluginBridgeInitial {
+   parentOrigin: string
+   plugin: { name: string }
+-  page: { id: string, title: string }
++  page: { id: string, title: string, titleHref?: string }
+   theme: PluginFrameTheme
+   viewportHeight: number
+diff --git a/frontend/src/views/plugins/components/plugin-management-frame/frame.ts b/frontend/src/views/plugins/components/plugin-management-frame/frame.ts
+index 672642b..073bd94 100644
+--- a/frontend/src/views/plugins/components/plugin-management-frame/frame.ts
++++ b/frontend/src/views/plugins/components/plugin-management-frame/frame.ts
+@@ -12,4 +12,5 @@ import { API_TIMEOUT_MS } from '@/api/constants'
+
+ import { t } from '@/i18n'
++import { pluginTitleHref } from '@/router/plugin'
+ import { hasControlCharacter, PLUGIN_MANAGEMENT_BRIDGE, PLUGIN_MANAGEMENT_BRIDGE_VERSION } from './bridge-contract'
+
+@@ -482,5 +483,9 @@ function createBridgeScript(input: {
+     parentOrigin: input.parentOrigin,
+     plugin: { name: input.view.name },
+-    page: { id: input.page.id, title: input.page.title },
++    page: {
++      id: input.page.id,
++      title: input.page.title,
++      titleHref: pluginTitleHref(input.page),
++    },
+     theme: input.theme,
+     viewportHeight: input.viewportHeight,
+diff --git a/frontend/src/views/plugins/page/index.vue b/frontend/src/views/plugins/page/index.vue
+index 7a7e33b..dec218c 100644
+--- a/frontend/src/views/plugins/page/index.vue
++++ b/frontend/src/views/plugins/page/index.vue
+@@ -2,12 +2,14 @@
+ import { ZButton, ZEmpty, ZIconButton, ZPageHeader, ZSegmented } from '@codex-proxy/ui'
+
+-import { Blocks, RefreshCw } from '@lucide/vue'
++import { ArrowUpRight, Blocks, RefreshCw } from '@lucide/vue'
++import { createReusableTemplate } from '@vueuse/core'
+ import { storeToRefs } from 'pinia'
+ import { computed, onMounted, shallowRef } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { useRoute, useRouter } from 'vue-router'
+-import { pluginPageLocation } from '@/router/plugin'
++import { pluginPageLocation, pluginTitleHref } from '@/router/plugin'
+ import { usePluginViewsStore } from '@/stores/modules/plugin-views'
+ import PluginManagementFrame from '../components/plugin-management-frame/index.vue'
++import PluginExternalLinkDialog from '../components/plugin-management-frame/PluginExternalLinkDialog.vue'
+ import PluginPageLoading from '../components/PluginPageLoading.vue'
+
+@@ -24,4 +26,7 @@ const pageId = computed(() => routeParam(route.params.pageId))
+ const view = computed(() => pageViews.value.find(item => item.target.instanceId === instanceId.value) ?? null)
+ const page = computed(() => view.value?.pages.find(item => item.id === pageId.value) ?? null)
++const titleHref = computed(() => pluginTitleHref(page.value))
++const externalLink = shallowRef<URL>()
++const [DefineRefresh, RefreshButton] = createReusableTemplate()
+ const pageOptions = computed(() => view.value?.pages.map(item => ({
+   label: item.title,
+@@ -58,4 +63,9 @@ function routeParam(value: string | string[] | undefined) {
+ }
+
++function openTitleLink() {
++  if (titleHref.value)
++    externalLink.value = new URL(titleHref.value)
++}
++
+ async function refreshDirectory() {
+   try {
+@@ -75,15 +85,38 @@ onMounted(() => {
+ <template>
+   <div class="flex min-w-0 w-full flex-col gap-5">
++    <DefineRefresh>
++      <ZIconButton :aria-label="t('plugins.refreshPage')" variant="solid" :loading="loading" @click="refreshDirectory">
++        <template #loading>
++          <RefreshCw class="size-4 animate-spin motion-reduce:animate-none" />
++        </template>
++        <RefreshCw class="size-4" />
++      </ZIconButton>
++    </DefineRefresh>
++    <header v-if="titleHref && page" class="flex min-h-17 items-start justify-between gap-3">
++      <div class="min-w-0">
++        <h1 class="m-0 text-[clamp(24px,8.5vw,34px)] leading-[1.15] font-extrabold text-z-text">
++          <a
++            :href="titleHref" target="_blank" rel="noopener noreferrer"
++            class="rounded-z-sm hover:text-z-primary-text hover:underline"
++            @click.prevent="openTitleLink"
++          >
++            {{ page.title }}<ArrowUpRight class="ms-1 inline-block size-5 align-top text-z-primary-text" aria-hidden="true" />
++            <span class="sr-only"> GitHub</span>
++          </a>
++        </h1>
++        <p v-if="page.description" class="mt-2.5 mb-0 text-z-xl leading-[1.15] font-semibold text-z-text-secondary">
++          {{ page.description }}
++        </p>
++      </div>
++      <RefreshButton />
++      <PluginExternalLinkDialog v-if="externalLink" :link="externalLink" @closed="externalLink = undefined" />
++    </header>
+     <ZPageHeader
++      v-else
+       :title="page?.title ?? t('plugins.pluginPage')"
+       :description="page?.description || (view ? t('plugins.page.configurationDescription', { name: view.name }) : t('plugins.page.description'))"
+     >
+       <template #actions>
+-        <ZIconButton :aria-label="t('plugins.refreshPage')" variant="solid" :loading="loading" @click="refreshDirectory">
+-          <template #loading>
+-            <RefreshCw class="size-4 animate-spin motion-reduce:animate-none" />
+-          </template>
+-          <RefreshCw class="size-4" />
+-        </ZIconButton>
++        <RefreshButton />
+       </template>
+     </ZPageHeader>

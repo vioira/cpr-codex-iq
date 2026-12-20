@@ -7,6 +7,7 @@ import { useDesk } from '../desk'
 import { duration, efforts, jobTime, questionLabel, statuses, topics } from '../display'
 import ResultTag from './ResultTag.vue'
 
+defineProps<{ popup?: boolean }>()
 const desk = useDesk()
 const paused = computed(() => desk.snapshot?.paused ?? false)
 const confirm = ref<{ action: Action, label: string }>()
@@ -72,9 +73,12 @@ watch(() => desk.snapshot?.revision, () => {
 </script>
 
 <template>
-  <ZCard id="queue" padding="compact" class="flex min-w-0 flex-col gap-4" aria-labelledby="queue-title">
+  <ZCard id="queue" padding="compact" class="cp-scrollbar flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto" :class="{ popup }" aria-labelledby="queue-title">
+    <p v-if="popup && (desk.actionError || desk.syncError)" class="text-z-sm wrap-anywhere text-z-error-text" role="alert">
+      {{ desk.actionError || desk.syncError }}
+    </p>
     <section>
-      <header class="mb-3 flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1">
+      <header class="mb-2 flex min-h-8 flex-wrap items-center gap-x-1.5 gap-y-1">
         <h2 id="queue-title" class="section-title">
           测试队列
         </h2>
@@ -119,7 +123,7 @@ watch(() => desk.snapshot?.revision, () => {
         <p v-else-if="active > desk.concurrency" class="mb-2 rounded-z bg-z-fill-alter px-3 py-2 text-z-sm text-z-text-secondary">
           并行数已调至 {{ desk.concurrency }}，已启动的测试会继续完成
         </p>
-        <ol class="cp-scrollbar max-h-84 space-y-1 overflow-y-auto">
+        <ol class="cp-scrollbar space-y-1.5 overflow-y-auto">
           <li v-for="(job, index) in desk.pending" :key="job.id">
             <div v-if="hasMultiple && job.batch !== desk.pending[index - 1]?.batch" class="flex items-center justify-between px-1 text-z-sm text-z-text-secondary">
               <span>批次 #{{ job.batch }}</span>
@@ -155,18 +159,18 @@ watch(() => desk.snapshot?.revision, () => {
             </div>
           </li>
         </ol>
-        <p class="mt-2 text-z-sm text-z-text-secondary">
+        <p class="mt-2 text-z-xs leading-relaxed text-z-text-secondary">
           队列内的账号暂时不能重复测试，关闭页面后仍会继续执行
         </p>
       </template>
     </section>
 
-    <section class="flex min-h-0 flex-1 flex-col" aria-labelledby="recent-title">
+    <section class="flex grow flex-col border-t border-z-border-secondary pt-2" aria-labelledby="recent-title">
       <header class="mb-1 flex min-h-9 items-center justify-between gap-2">
         <h2 id="recent-title" class="section-title">
           最近结果
         </h2>
-        <ZButton variant="link" size="small" type="primary" aria-haspopup="dialog" @click="desk.historyOpen = true">
+        <ZButton :id="popup ? undefined : 'view-history'" variant="link" size="small" type="primary" @click="desk.navigate('history')">
           全部记录 <ChevronRight :size="14" aria-hidden="true" />
         </ZButton>
       </header>
@@ -174,7 +178,7 @@ watch(() => desk.snapshot?.revision, () => {
       <div v-else class="flex flex-col">
         <button
           v-for="job in latest" :key="job.id" type="button"
-          class="flex min-h-15 items-center gap-2.5 rounded-z px-1.5 py-2 text-left hover:bg-z-fill-alter"
+          class="flex min-h-14 items-center gap-2 rounded-z px-1 py-1.5 text-left hover:bg-z-fill-alter"
           aria-haspopup="dialog" @click="desk.openReport(job)"
         >
           <span class="flex size-8 shrink-0 items-center justify-center rounded-z" :class="topics[job.spec.question].tone">
@@ -193,3 +197,29 @@ watch(() => desk.snapshot?.revision, () => {
     </section>
   </ZCard>
 </template>
+
+<style scoped>
+#queue.popup {
+  padding: 0;
+  box-shadow: none;
+  background: none;
+}
+.section-title {
+  font-size: 1.05rem;
+}
+header :deep(button) {
+  padding-inline: 4px;
+}
+.count {
+  padding-inline: 6px;
+  font-size: var(--z-font-size-xs);
+}
+ol {
+  max-height: 19rem;
+}
+@media (min-width: 880px) {
+  ol {
+    max-height: clamp(9rem, var(--plugin-viewport-height, 100dvh) - 40rem, 14rem);
+  }
+}
+</style>

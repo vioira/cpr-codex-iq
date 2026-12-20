@@ -1,4 +1,4 @@
-import type { Effort, Job, Question, Status, Tokens } from './types'
+import type { Choice, Effort, Job, Question, Status, Tokens } from './types'
 import { Bird, Candy, Fingerprint, Puzzle } from '@lucide/vue'
 
 export const topics = {
@@ -32,6 +32,12 @@ export const topics = {
   },
 } as const
 export const questions = Object.keys(topics) as Question[]
+
+export function accountSubtitle(account: Choice) {
+  return account.email && account.email !== account.name
+    ? account.email
+    : `ID · ${account.id.slice(-8)}`
+}
 
 export const efforts: Record<Effort, string> = {
   auto: '模型默认',

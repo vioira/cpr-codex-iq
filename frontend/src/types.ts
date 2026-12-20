@@ -131,6 +131,8 @@ export interface BridgeResponse {
 }
 export interface PluginHost {
   version: number
+  page: Readonly<{ id: string, title: string, titleHref?: string }>
+  openExternal: (url: string) => Promise<void>
   request: (payload: BridgeRequest) => Promise<BridgeResponse>
 }
 
