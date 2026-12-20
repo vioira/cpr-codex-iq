@@ -380,13 +380,16 @@ try {
   await ui.locator('#batch-confirm').click()
   await queue.waitFor()
   assert.ok(await batchDialog.isHidden())
-  await api.idle()
+  const { history: archived } = await api.idle()
   await page.keyboard.press('Escape')
   await queue.waitFor({ state: 'hidden' })
   assert.equal(await ui.locator('.account-row input:checked').count(), 0)
 
-  stage = '历史翻页和小窗口布局'
+  stage = '历史记录同步和键盘翻页'
   await button('全部记录').click()
+  // 队列已在服务端完成时，页面可能还在等下一次轮询。等本批结果全部显示后再定位第二页。
+  assert.ok(archived.length > 10, '需要至少两页记录')
+  await history.getByText(`匹配 ${archived.length} 条`, { exact: true }).waitFor()
   await history.getByRole('button', { name: '下一页' }).focus()
   await page.keyboard.press('Enter')
   await history.getByText('第 2 页', { exact: true }).waitFor()
@@ -394,8 +397,10 @@ try {
   assert.ok(await history.locator('[role=status]:focus').count())
   await page.keyboard.press('Tab')
   assert.ok(await history.locator('.history-grid button').first().evaluate(el => el.matches(':focus')))
+  stage = '第二页首条报告的账号和序号'
   await history.getByRole('button', { name: /打开 .* 的详情/ }).first().click()
-  await report.getByText(/^11 \/ \d+$/).waitFor()
+  await report.getByText(`11 / ${archived.length}`, { exact: true }).waitFor()
+  assert.equal(await report.locator('h2').getAttribute('title'), archived[10].account.name)
   assert.ok(await report.locator('footer').evaluate(el =>
     el.firstElementChild.getBoundingClientRect().bottom > el.lastElementChild.getBoundingClientRect().top,
   ), '详情底部的切换和复用按钮应在同一行')
@@ -403,6 +408,7 @@ try {
   assert.ok(await history.getByRole('button', { name: '2', exact: true }).getAttribute('aria-current'))
   await button('返回测评').click()
   await history.waitFor({ state: 'hidden' })
+  stage = '720p 首屏布局'
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await row('竹影').waitFor()
