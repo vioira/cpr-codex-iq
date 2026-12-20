@@ -3,7 +3,7 @@
   "publisher": "cpr",
   "name": "codex-iq",
   "displayName": "Codex 账号测评",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "逐个测试 Codex 账号的推理、模型指纹、SVG 绘图与视觉拼图表现",
   "license": "Apache-2.0",
   "engines": { "codex-proxy-rs": ">=3.67.0, <4.0.0" },
