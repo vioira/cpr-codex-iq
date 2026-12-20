@@ -1,4 +1,4 @@
-//! 每个插件实例只有一个维护消费者，队列更新与耗时的上游调用分开
+//! 每个实例由一个维护调用调度队列。仅状态写入互斥，各账号的请求独立进行。
 
 use crate::{
     catalog,
@@ -13,12 +13,13 @@ use gateway_plugin_sdk::{
 };
 use serde::Serialize;
 use std::{
-    collections::HashSet,
-    sync::{Mutex as SyncMutex, OnceLock},
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, Mutex as SyncMutex, OnceLock},
     time::Duration,
 };
 use tokio::{
     sync::{Mutex, Notify, watch},
+    task::{JoinError, JoinSet},
     time::{Instant, timeout},
 };
 
@@ -27,7 +28,7 @@ pub struct Queue {
     pub changes: Mutex<()>,
     consumer: Mutex<()>,
     pub wake: Notify,
-    live: SyncMutex<Option<Live>>,
+    live: SyncMutex<BTreeMap<u64, Live>>,
     pub rp040: OnceLock<String>,
 }
 
@@ -43,112 +44,148 @@ struct Live {
     stop: watch::Sender<bool>,
 }
 
-enum Next {
-    Run(Box<Job>, watch::Receiver<bool>),
-    Wait,
-    Renew,
-}
+type Outcome = (Report, Result<(), Failure>);
 
 impl Queue {
-    fn live(&self) -> std::sync::MutexGuard<'_, Option<Live>> {
+    fn live(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
         self.live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn progress(&self) -> Option<Progress> {
-        self.live().as_ref().map(|l| l.progress)
+    pub fn progress(&self) -> Vec<Progress> {
+        self.live().values().map(|l| l.progress).collect()
     }
 
     pub fn cancel(&self, id: u64) {
-        if let Some(live) = self.live().as_ref().filter(|l| l.progress.id == id) {
+        if let Some(live) = self.live().get(&id) {
             live.stop.send_replace(true);
         }
     }
 
-    pub async fn run(&self, call: TypedCall<Empty>) -> Result<TypedReply<Empty>, PluginFault> {
+    pub async fn run(
+        self: Arc<Self>,
+        call: TypedCall<Empty>,
+    ) -> Result<TypedReply<Empty>, PluginFault> {
         let _consumer = self.consumer.lock().await;
         let host = &call.host;
         let store = Store(host);
-        let mut identities = HashSet::new();
         // 宿主在上一个维护调用的资源已经撤销后才会再调度
         {
             let _guard = self.changes.lock().await;
-            self.live().take();
+            self.live().clear();
             let (mut ledger, version) = store.load().await?;
-            if ledger.first().is_some() {
-                ledger.interrupt();
+            if ledger.interrupt() {
                 store.commit(&ledger, version).await?;
             }
         }
-        loop {
-            match self.next(host, &mut identities).await? {
-                Next::Renew => break,
-                Next::Wait => {
-                    // 在同一个父调用内等待提交通知，空闲后归还冻结的 Key 快照
-                    let idle = if identities.is_empty() { 3 * 3600 } else { 90 };
-                    let wait = host
-                        .remaining_budget()
-                        .unwrap_or_default()
-                        .saturating_sub(Duration::from_secs(30))
-                        .min(Duration::from_secs(idle));
-                    if timeout(wait, self.wake.notified()).await.is_err() {
-                        break;
-                    }
-                }
-                Next::Run(job, mut stop) => {
-                    let mut report = Report::new(job.id);
-                    let outcome = self.test(host, &job, &mut stop, &mut report).await;
-                    if job.spec.question == Question::Fingerprint && !*stop.borrow() {
-                        report.fingerprint = crate::fingerprint::analyze(&report.samples).await;
-                    }
-                    let retire = outcome.as_ref().is_err_and(|f| f.retire);
-                    self.finish(&store, job.id, report, outcome).await?;
-                    if retire {
-                        break;
-                    }
-                }
-            }
+
+        let mut running = JoinSet::new();
+        let mut result = self.schedule(host, &mut running).await;
+        // 预算不足、流关闭异常或持久化失败时停止补位，但不丢弃其他已发出的请求。
+        while let Some(done) = running.join_next().await {
+            let saved = self.finish(&store, done).await;
+            result = result.and(saved.map(|_| ()));
         }
+        result?;
         Ok(TypedReply::new(Empty {}))
     }
 
-    async fn next(
-        &self,
+    async fn schedule(
+        self: &Arc<Self>,
+        host: &HostClient,
+        running: &mut JoinSet<Outcome>,
+    ) -> Result<(), PluginFault> {
+        let mut identities = HashSet::new();
+        while !self.dispatch(host, &mut identities, running).await? {
+            if running.is_empty() {
+                // 空闲后归还冻结的 Key 快照，仍有任务时不能提前结束父调用。
+                let idle = if identities.is_empty() { 3 * 3600 } else { 90 };
+                let wait = host
+                    .remaining_budget()
+                    .unwrap_or_default()
+                    .saturating_sub(Duration::from_secs(30))
+                    .min(Duration::from_secs(idle));
+                if timeout(wait, self.wake.notified()).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+
+            tokio::select! {
+                biased;
+                Some(done) = running.join_next() => {
+                    if self.finish(&Store(host), done).await? {
+                        break;
+                    }
+                }
+                // 更改并行数、追加任务或继续队列时，即使当前账号还在测试也可补位。
+                _ = self.wake.notified() => {}
+            }
+        }
+        Ok(())
+    }
+
+    // 一次提交本轮所有启动项，提交成功后才允许发出请求。返回 true 时停止补位，
+    // 等待其他账号正常收尾，再由宿主回收此维护调用的资源。
+    async fn dispatch(
+        self: &Arc<Self>,
         host: &HostClient,
         identities: &mut HashSet<String>,
-    ) -> Result<Next, PluginFault> {
+        running: &mut JoinSet<Outcome>,
+    ) -> Result<bool, PluginFault> {
         let _guard = self.changes.lock().await;
         let store = Store(host);
         let (mut ledger, version) = store.load().await?;
-        let Some(job) = ledger.start() else {
-            return Ok(Next::Wait);
-        };
-        if job.spec.rp040 && self.rp040.get().is_none() {
-            // 重启后题图不会留在磁盘，等管理员重新导入后再继续
-            let (mut original, version) = store.load().await?;
-            original.paused = true;
-            store.commit(&original, version).await?;
-            return Ok(Next::Wait);
+        if ledger.paused {
+            return Ok(false);
         }
-        let needed = ROUND_LIMIT * job.spec.question.calls() as u32 + Duration::from_secs(120);
-        if host.remaining_budget().is_none_or(|budget| budget < needed)
-            || (identities.len() >= 16 && !identities.contains(&job.spec.client_key_id))
-        {
-            return Ok(Next::Renew);
+        let mut jobs = Vec::new();
+        let mut renew = false;
+        while let Some(job) = ledger.next_ready() {
+            if job.spec.rp040 && self.rp040.get().is_none() {
+                ledger.paused = true;
+                break;
+            }
+            let needed = ROUND_LIMIT * job.spec.question.calls() as u32 + Duration::from_secs(120);
+            if host.remaining_budget().is_none_or(|budget| budget < needed)
+                || (identities.len() >= 16 && !identities.contains(&job.spec.client_key_id))
+            {
+                renew = true;
+                break;
+            }
+            identities.insert(job.spec.client_key_id.clone());
+            jobs.push(job.start());
         }
-        identities.insert(job.spec.client_key_id.clone());
+        if jobs.is_empty() && !ledger.paused {
+            return Ok(renew);
+        }
         store.commit(&ledger, version).await?;
-        let (stop, receiver) = watch::channel(false);
-        *self.live() = Some(Live {
-            progress: Progress {
-                id: job.id,
-                round: 1,
-                chars: 0,
-            },
-            stop,
-        });
-        Ok(Next::Run(Box::new(job), receiver))
+        for job in jobs {
+            let (stop, mut receiver) = watch::channel(false);
+            self.live().insert(
+                job.id,
+                Live {
+                    progress: Progress {
+                        id: job.id,
+                        round: 1,
+                        chars: 0,
+                    },
+                    stop,
+                },
+            );
+            let queue = Arc::clone(self);
+            let host = host.clone();
+            running.spawn(async move {
+                let mut report = Report::new(job.id);
+                let outcome = queue.test(&host, &job, &mut receiver, &mut report).await;
+                if job.spec.question == Question::Fingerprint && !*receiver.borrow() {
+                    report.fingerprint = crate::fingerprint::analyze(&report.samples).await;
+                }
+                (report, outcome)
+            });
+        }
+        Ok(renew)
     }
 
     async fn test(
@@ -168,7 +205,7 @@ impl Queue {
                 return Err(String::from("已取消").into());
             }
             let progress = |chars| {
-                if let Some(live) = self.live().as_mut() {
+                if let Some(live) = self.live().get_mut(&job.id) {
                     live.progress = Progress {
                         id: job.id,
                         round: index + 1,
@@ -204,18 +241,14 @@ impl Queue {
     async fn finish(
         &self,
         store: &Store<'_>,
-        id: u64,
-        mut report: Report,
-        outcome: Result<(), Failure>,
-    ) -> Result<(), PluginFault> {
+        done: Result<Outcome, JoinError>,
+    ) -> Result<bool, PluginFault> {
+        let (mut report, outcome) = done.map_err(|_| gateway::invalid())?;
+        let retire = outcome.as_ref().is_err_and(|failure| failure.retire);
         let _guard = self.changes.lock().await;
         // 执行过程中其他页面可能增补、暂停或取消任务，必须重新读取
         let (mut ledger, version) = store.load().await?;
-        let mut job = ledger
-            .first()
-            .filter(|j| j.id == id)
-            .cloned()
-            .ok_or_else(gateway::invalid)?;
+        let mut job = ledger.take_active(report.id).ok_or_else(gateway::invalid)?;
         job.finished_at = Some(now_ms());
         let complete = outcome.is_ok() && job.status != Status::Cancelling;
         report.summarize(&mut job, complete);
@@ -237,9 +270,9 @@ impl Queue {
                 job.summary.push_str(" · 详情保存失败");
             }
         }
-        ledger.finish(job);
+        ledger.archive(job);
         store.commit(&ledger, version).await?;
-        self.live().take();
-        Ok(())
+        self.live().remove(&report.id);
+        Ok(retire)
     }
 }

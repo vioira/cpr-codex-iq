@@ -1,5 +1,8 @@
 use crate::{
-    domain::{Account, Action, Effort, HISTORY, Ledger, Question, Spec, Status, Submission},
+    domain::{
+        Account, Action, Concurrency, Effort, HISTORY, Ledger, MAX_CONCURRENCY, Question, Spec,
+        Status, Submission,
+    },
     exam::{Report, Sample, Verdict, request_body, rounds, rp040_data},
 };
 
@@ -44,9 +47,9 @@ fn simultaneous_batches_reject_the_whole_conflicting_selection() {
         submission("batch-aa", Question::Candy, &["a", "b"]),
     )
     .unwrap();
-    let running = queue.start().unwrap();
+    let running = queue.next_ready().unwrap().start();
     assert_eq!(running.account.id, "a");
-    assert!(queue.start().is_none());
+    assert!(queue.next_ready().is_none());
     for id in ["a", "b"] {
         assert!(
             submit(
@@ -59,9 +62,9 @@ fn simultaneous_batches_reject_the_whole_conflicting_selection() {
     assert_eq!(queue.pending.len(), 2);
     assert_eq!(
         queue.apply(Action::Cancel { id: running.id }),
-        Some(running.id)
+        vec![running.id]
     );
-    assert_eq!(queue.first().unwrap().status, Status::Cancelling);
+    assert_eq!(queue.pending[0].status, Status::Cancelling);
     assert!(
         submit(
             &mut queue,
@@ -69,13 +72,131 @@ fn simultaneous_batches_reject_the_whole_conflicting_selection() {
         )
         .is_err()
     );
-    queue.finish(queue.first().unwrap().clone());
+    let mut cancelled = queue.take_active(running.id).unwrap();
+    cancelled.status = Status::Cancelled;
+    queue.archive(cancelled);
     submit(
         &mut queue,
         submission("batch-cc", Question::Pompeii, &["a"]),
     )
     .unwrap();
-    assert_eq!(queue.start().unwrap().account.id, "b");
+    assert_eq!(queue.next_ready().unwrap().start().account.id, "b");
+}
+
+#[test]
+fn concurrency_is_bounded_and_old_queues_still_run_serially() {
+    use serde_json::{from_value, json, to_value};
+    let mut old = to_value(Ledger::default()).unwrap();
+    old.as_object_mut().unwrap().remove("concurrency");
+    let mut queue: Ledger = from_value(old).unwrap();
+    assert_eq!(to_value(queue.concurrency).unwrap(), 1);
+    for invalid in [
+        json!(0),
+        json!(-1),
+        json!(6),
+        json!(1.5),
+        json!("2"),
+        json!(null),
+    ] {
+        assert!(
+            from_value::<Action>(json!({
+                "action":"setConcurrency", "concurrency": invalid
+            }))
+            .is_err()
+        );
+    }
+    for value in 1..=MAX_CONCURRENCY {
+        queue.apply(
+            from_value(json!({
+                "action":"setConcurrency", "concurrency": value
+            }))
+            .unwrap(),
+        );
+        let saved: Ledger = from_value(to_value(&queue).unwrap()).unwrap();
+        assert_eq!(to_value(saved.concurrency).unwrap(), value);
+    }
+}
+
+#[test]
+fn out_of_order_completion_refills_only_available_slots() {
+    let mut queue = Ledger::default();
+    submit(
+        &mut queue,
+        submission("batch-aa", Question::Candy, &["a", "b", "c", "d", "e", "f"]),
+    )
+    .unwrap();
+    queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::try_from(2).unwrap(),
+    });
+    let a = queue.next_ready().unwrap().start();
+    let b = queue.next_ready().unwrap().start();
+    assert!(queue.next_ready().is_none());
+    assert!(queue.take_active(queue.pending[2].id).is_none());
+    let mut second = queue.take_active(b.id).unwrap();
+    second.status = Status::Completed;
+    queue.archive(second);
+    assert_eq!(queue.pending[0].id, a.id);
+    assert_eq!(queue.history[0].id, b.id);
+    assert!(queue.take_active(b.id).is_none());
+    let c = queue.next_ready().unwrap().start();
+    assert_eq!(c.account.id, "c");
+    queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::default(),
+    });
+    assert!(queue.next_ready().is_none());
+    assert_eq!(queue.take_active(c.id).unwrap().status, Status::Running);
+    assert!(queue.next_ready().is_none());
+    assert_eq!(queue.apply(Action::Cancel { id: a.id }), vec![a.id]);
+    assert!(queue.next_ready().is_none());
+    assert_eq!(queue.take_active(a.id).unwrap().status, Status::Cancelling);
+    assert_eq!(queue.next_ready().unwrap().account.id, "d");
+}
+
+#[test]
+fn cancelling_and_restarting_preserves_every_active_account() {
+    let mut queue = Ledger::default();
+    let batch = submit(
+        &mut queue,
+        submission("batch-aa", Question::Fingerprint, &["a", "b", "c"]),
+    )
+    .unwrap();
+    submit(
+        &mut queue,
+        submission("batch-bb", Question::Candy, &["d", "e", "f"]),
+    )
+    .unwrap();
+    queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::try_from(5).unwrap(),
+    });
+    let mut ids = vec![];
+    while let Some(job) = queue.next_ready() {
+        ids.push(job.start().id);
+    }
+    assert_eq!(ids.len(), 5);
+    assert_eq!(queue.apply(Action::CancelBatch { batch }), ids[..3]);
+    assert_eq!(queue.pending[3].status, Status::Running);
+    assert!(queue.next_ready().is_none());
+    let mut all = queue.clone();
+    assert_eq!(all.apply(Action::CancelAll { revision: 1 }), ids);
+    assert_eq!(all.pending.len(), 5);
+    assert_eq!(all.history[0].account.id, "f");
+    assert!(
+        all.pending
+            .iter()
+            .all(|job| job.status == Status::Cancelling)
+    );
+    assert!(queue.interrupt());
+    assert!(!queue.interrupt());
+    assert!(queue.paused);
+    assert_eq!(queue.history.len(), 5);
+    assert!(
+        queue
+            .history
+            .iter()
+            .all(|job| job.status == Status::Interrupted)
+    );
+    assert_eq!(queue.pending.len(), 1);
+    assert_eq!(queue.pending[0].account.id, "f");
 }
 
 #[test]
@@ -83,15 +204,15 @@ fn request_replay_and_restarts_do_not_charge_twice() {
     let mut queue = Ledger::default();
     let first = || submission("batch-aa", Question::Pelican, &["a", "b"]);
     let id = submit(&mut queue, first()).unwrap();
-    queue.start().unwrap();
+    queue.next_ready().unwrap().start();
     let mut saved: Ledger = serde_json::from_slice(&serde_json::to_vec(&queue).unwrap()).unwrap();
     saved.interrupt();
     assert_eq!(saved.history[0].status, Status::Interrupted);
     assert_eq!(submit(&mut saved, first()).unwrap(), id);
     assert_eq!(saved.pending.len(), 1);
-    assert!(saved.paused && saved.start().is_none());
+    assert!(saved.paused && saved.next_ready().is_none());
     saved.apply(Action::Resume);
-    assert_eq!(saved.start().unwrap().account.id, "b");
+    assert_eq!(saved.next_ready().unwrap().start().account.id, "b");
 }
 
 #[test]
@@ -105,10 +226,10 @@ fn pause_and_cancel_batch_keep_later_work() {
     submit(&mut queue, submission("batch-bb", Question::Candy, &["c"])).unwrap();
     queue.apply(Action::Pause);
     queue.apply(Action::CancelBatch { batch });
-    assert!(queue.start().is_none());
+    assert!(queue.next_ready().is_none());
     assert_eq!(queue.history.len(), 2);
     queue.apply(Action::Resume);
-    assert_eq!(queue.start().unwrap().account.id, "c");
+    assert_eq!(queue.next_ready().unwrap().start().account.id, "c");
     assert!(
         queue
             .history
@@ -123,10 +244,11 @@ fn history_wrap_preserves_an_unreferenced_slot() {
     for id in 0..HISTORY + 20 {
         let key = format!("queued-{id}");
         submit(&mut queue, submission(&key, Question::Candy, &["a"])).unwrap();
-        let mut job = queue.start().unwrap();
+        let id = queue.next_ready().unwrap().start().id;
+        let mut job = queue.take_active(id).unwrap();
         job.status = Status::Completed;
         job.slot = Some(queue.free_slot().unwrap());
-        queue.finish(job);
+        queue.archive(job);
     }
     assert_eq!(queue.history.len(), HISTORY);
     assert!(queue.free_slot().is_some());
@@ -161,7 +283,7 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
         submission("batch-aa", Question::Fingerprint, &["a"]),
     )
     .unwrap();
-    let mut job = ledger.start().unwrap();
+    let mut job = ledger.next_ready().unwrap().start();
     let rounds = rounds(job.spec.question).unwrap();
     assert_eq!(rounds.len(), job.spec.question.calls());
     let mut seen = std::collections::HashSet::new();
@@ -190,7 +312,7 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
 fn verdict_does_not_treat_missing_usage_as_zero() {
     let mut ledger = Ledger::default();
     submit(&mut ledger, submission("batch-aa", Question::Candy, &["a"])).unwrap();
-    let mut job = ledger.start().unwrap();
+    let mut job = ledger.next_ready().unwrap().start();
     let mut report = Report::new(job.id);
     report.samples.push(Sample {
         text: "答案：21".into(),
@@ -224,7 +346,8 @@ fn full_queue_and_history_fit_the_host_state_limit() {
             )
             .unwrap();
         if i < HISTORY {
-            let mut job = queue.start().unwrap();
+            let id = queue.next_ready().unwrap().start().id;
+            let mut job = queue.take_active(id).unwrap();
             job.finished_at = Some(u64::MAX);
             job.status = Status::Completed;
             job.observed_model = Some("r".repeat(160));
@@ -235,7 +358,7 @@ fn full_queue_and_history_fit_the_host_state_limit() {
             };
             job.summary = "测".repeat(52);
             job.slot = queue.free_slot();
-            queue.finish(job);
+            queue.archive(job);
         }
     }
     assert_eq!(queue.history.len(), HISTORY);

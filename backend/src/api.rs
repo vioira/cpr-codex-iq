@@ -168,11 +168,15 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
     let body = &call.payload;
     match (call.request.method.as_str(), call.request.path.as_str()) {
         ("GET", "api/status") => {
+            // 保证进度和队列属于同一次调度，避免完成、补位之间读到其他账号的进度。
+            let _guard = queue.changes.lock().await;
             let (ledger, version) = store.load().await?;
             reply(json!({
                 "revision": version.unwrap_or(0),
                 "now": domain::now_ms(),
                 "paused": ledger.paused,
+                "concurrency": ledger.concurrency,
+                "maxConcurrency": domain::MAX_CONCURRENCY,
                 "pending": ledger.pending,
                 "history": ledger.history,
                 "preferences": ledger.preferences,

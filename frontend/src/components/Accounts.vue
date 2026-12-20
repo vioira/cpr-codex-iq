@@ -2,14 +2,14 @@
 import type { Choice } from '../types'
 import { ZAvatar, ZButton, ZCard, ZCheckbox, ZEmpty, ZIconButton, ZInput } from '@codex-proxy/ui'
 import { ListPlus, LoaderCircle, LockKeyhole, Play, RefreshCw, Search, Users } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, toRef, watch } from 'vue'
 import { useDesk } from '../desk'
 import { questionLabel, statuses, topics } from '../display'
 import { matchAccount, permitted, toggleSelection } from '../selection'
 
 const desk = useDesk()
-const search = ref('')
-const chosenOnly = ref(false)
+const search = toRef(desk, 'accountSearch')
+const chosenOnly = toRef(desk, 'chosenOnly')
 const confirm = ref(false)
 const pageSize = 50
 const page = ref(1)
@@ -44,7 +44,7 @@ const clickLabel = computed(() => desk.pending.length
 const submitting = computed(() => desk.busy === 'submit')
 const previewNames = computed(() => {
   const names = new Map(desk.accounts.map(row => [row.id, row.name]))
-  const first = desk.selection.slice(0, 3).map(id => names.get(id)).join(' → ')
+  const first = desk.selection.slice(0, 3).map(id => names.get(id)).join('、')
   return first + (count.value > 3
     ? ` 等 ${count.value} 个账号`
     : '')
@@ -82,19 +82,12 @@ watch(() => [
   desk.clientKeyId,
   desk.effort,
   desk.rp040,
+  desk.concurrency,
   desk.selection,
 ], () => {
   confirm.value = false
   if (!count.value)
     chosenOnly.value = false
-})
-watch(() => desk.page, (next) => {
-  if (next === 'home') {
-    page.value = 1
-    confirm.value = false
-    search.value = ''
-    chosenOnly.value = false
-  }
 })
 
 async function submit() {
@@ -119,7 +112,7 @@ async function submit() {
 <template>
   <ZCard class="flex min-w-0 flex-col" padding="compact" aria-labelledby="account-title">
     <header class="mb-3 flex items-center gap-2">
-      <h2 id="account-title" class="section-title shrink-0">
+      <h2 id="account-title" tabindex="-1" class="section-title shrink-0 outline-none">
         选择账号
       </h2>
       <div class="ml-auto w-56 min-w-0">
@@ -171,7 +164,7 @@ async function submit() {
           队列已满，等有账号完成后即可继续选择
         </template>
       </p>
-      <div v-if="visible.length" ref="list" class="account-list cp-scrollbar my-1 overflow-y-auto overscroll-contain" role="group" aria-label="账号列表">
+      <div v-if="visible.length" ref="list" class="account-list cp-scrollbar my-1 overflow-y-auto" role="group" aria-label="账号列表">
         <ZCheckbox
           v-for="a in rows" :key="a.id"
           :model-value="selected.has(a.id)" :aria-label="a.name || a.id"
@@ -214,9 +207,9 @@ async function submit() {
     </template>
     <footer class="mt-auto pt-3">
       <div v-if="confirm" class="flex flex-col gap-2 rounded-z-lg bg-z-primary-container p-3 leading-relaxed text-z-primary-on-container">
-        <strong>{{ topics[desk.question].name }} · 按勾选顺序测试 {{ count }} 个账号，共 {{ desk.estimated }} 次请求</strong>
+        <strong>{{ topics[desk.question].name }} · {{ count }} 个账号，共 {{ desk.estimated }} 次请求</strong>
         <span class="wrap-anywhere">{{ previewNames }}</span>
-        <span class="text-z-sm">请求会计入所选密钥用量，关闭页面后队列仍会继续</span>
+        <span class="text-z-sm">队列并行数 {{ desk.concurrency }}，按勾选顺序启动。请求会计入所选密钥用量</span>
         <div class="flex justify-end gap-2">
           <ZButton :disabled="submitting" @click="confirm = false">
             返回
@@ -245,7 +238,7 @@ async function submit() {
               预计 {{ desk.estimated }} 次请求，计入密钥用量
             </template>
             <template v-else>
-              可单选或多选，按勾选顺序执行
+              可单选或多选，按勾选顺序启动
             </template>
           </p>
         </div>

@@ -3,7 +3,7 @@
 use super::{ResultBody, bad, conflict, reply};
 use crate::{
     catalog,
-    domain::{Action, Submission},
+    domain::{Action, Status, Submission},
     storage::Store,
     worker::Queue,
 };
@@ -46,18 +46,22 @@ pub(super) async fn control(queue: &Queue, host: &HostClient, action: Action) ->
         return Err(conflict("队列已变化，请核对当前账号后再确认停止全部"));
     }
     if matches!(action, Action::Resume)
-        && ledger.pending.front().is_some_and(|job| job.spec.rp040)
+        && ledger
+            .pending
+            .iter()
+            .find(|job| job.status == Status::Queued)
+            .is_some_and(|job| job.spec.rp040)
         && queue.rp040.get().is_none()
     {
         return Err(conflict("请重新导入 RP040 题图后再继续"));
     }
     let stopped = ledger.apply(action);
     store.commit(&ledger, version).await?;
-    if let Some(id) = stopped {
+    for id in stopped {
         queue.cancel(id);
     }
     queue.wake.notify_one();
-    reply(json!({"paused": ledger.paused}))
+    reply(json!({"paused": ledger.paused, "concurrency": ledger.concurrency}))
 }
 
 #[derive(Deserialize)]

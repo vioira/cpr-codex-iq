@@ -2,9 +2,9 @@
 import { ZButton, ZConfigProvider } from '@codex-proxy/ui'
 import { zhHans } from '@codex-proxy/ui/locale'
 import Accounts from './components/Accounts.vue'
-import HistoryPage from './components/HistoryPage.vue'
+import HistoryDialog from './components/HistoryDialog.vue'
 import QueuePanel from './components/QueuePanel.vue'
-import ReportPage from './components/ReportPage.vue'
+import ReportDialog from './components/ReportDialog.vue'
 import Settings from './components/Settings.vue'
 import Topics from './components/Topics.vue'
 import { provideDesk } from './desk'
@@ -24,16 +24,14 @@ const desk = provideDesk()
           知道了
         </ZButton>
       </div>
-      <section v-show="desk.page === 'home'" class="grid min-w-0 gap-4 outline-none" tabindex="-1" data-page="home" aria-label="账号测评">
-        <Topics />
-        <Settings />
-        <div class="work-grid">
-          <Accounts />
-          <QueuePanel />
-        </div>
-      </section>
-      <HistoryPage v-if="desk.page === 'history' || (desk.page === 'report' && desk.from === 'history')" v-show="desk.page === 'history'" />
-      <ReportPage v-if="desk.page === 'report' && desk.current" :key="desk.current.id" :job="desk.current" />
+      <Topics />
+      <Settings />
+      <div class="work-grid">
+        <Accounts />
+        <QueuePanel />
+      </div>
     </main>
+    <HistoryDialog v-if="desk.historyOpen" />
+    <ReportDialog v-if="desk.details" v-bind="desk.details" />
   </ZConfigProvider>
 </template>

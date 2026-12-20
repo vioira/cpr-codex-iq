@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ZButton, ZCard, ZEmpty, ZIconButton, ZInput, ZPagination, ZSelect } from '@codex-proxy/ui'
-import { ArrowLeft, ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
+import { ZButton, ZDialog, ZEmpty, ZIconButton, ZInput, ZPagination, ZSelect } from '@codex-proxy/ui'
+import { ChevronRight, RotateCcw, Search, Trash2 } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useDesk } from '../desk'
 import { amount, efforts, formatTime, jobTime, questionLabel, questions, statuses, topics, totalTokens } from '../display'
@@ -60,7 +60,7 @@ const summary = computed(() => JSON.stringify(matched.value.map(job => ({
   批次: job.batch,
 })), null, 2))
 watch([keyword, question, status, pageSize], () => page.value = 1)
-watch(() => desk.page, () => confirm.value = undefined)
+watch(() => desk.details, () => confirm.value = undefined)
 watch(() => matched.value.length, n => page.value = Math.max(1, Math.min(page.value, Math.ceil(n / pageSize.value))))
 
 async function clear() {
@@ -72,21 +72,21 @@ async function clear() {
 </script>
 
 <template>
-  <section class="grid min-w-0 gap-4 outline-none" tabindex="-1" data-page="history" aria-label="全部记录">
-    <header class="flex flex-wrap items-center gap-2">
-      <ZButton :icon="ArrowLeft" @click="desk.navigate('home')">
-        返回测评
-      </ZButton>
-      <span class="ml-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
-      <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
-      <ZButton
-        type="danger" variant="text" size="small" :icon="Trash2"
-        :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="confirm = desk.snapshot?.revision"
-      >
-        清空记录
-      </ZButton>
-    </header>
-    <ZCard class="grid min-w-0 gap-4" padding="compact">
+  <ZDialog v-model="desk.historyOpen" title="全部记录" width="68rem" :draggable="false">
+    <div class="grid min-w-0 gap-3 text-z-text">
+      <header class="flex flex-wrap items-center gap-2">
+        <span class="mr-auto text-z-sm text-z-text-secondary">保留最近 {{ desk.snapshot?.historyLimit ?? 100 }} 条</span>
+        <CopyText :key="selectedIds" :value="matched.length ? summary : ''" label="复制摘要" />
+        <ZButton
+          type="danger" variant="text" size="small" :icon="Trash2"
+          :disabled="!!desk.busy || !desk.history.length || desk.pending.length > 0" @click="confirm = desk.snapshot?.revision"
+        >
+          清空记录
+        </ZButton>
+      </header>
+      <p v-if="desk.syncError || desk.actionError" class="rounded-z bg-z-error-container p-3 text-z-error-on-container" role="alert">
+        {{ desk.syncError || desk.actionError }}
+      </p>
       <div v-if="confirm !== undefined" role="alert" class="flex flex-wrap items-center gap-3 rounded-z bg-z-error-container p-3 text-z-error-on-container">
         <span class="mr-auto">将清空全部 {{ desk.history.length }} 条记录及原文，包括筛选外的结果。此操作无法撤销</span>
         <ZButton size="small" @click="confirm = undefined">
@@ -118,7 +118,7 @@ async function clear() {
           <span>操作</span>
         </div>
         <div v-for="job in visible" :key="job.id" class="history-grid grid items-center gap-y-2 rounded-z py-3.5 odd:bg-z-fill-alter/70 hover:bg-z-fill-alter">
-          <button class="min-w-0 text-left leading-relaxed hover:text-z-primary-text" type="button" @click="desk.navigate('report', job)">
+          <button class="min-w-0 text-left leading-relaxed hover:text-z-primary-text" type="button" aria-haspopup="dialog" @click="desk.openReport(job, matched)">
             <span class="block truncate font-bold">{{ job.account.name }}</span>
             <span class="block text-z-sm text-z-text-secondary">{{ formatTime(job.finishedAt) }}</span>
           </button>
@@ -130,7 +130,7 @@ async function clear() {
             <span class="block truncate font-emphasis">{{ job.spec.model }}</span>
             <span class="text-z-sm text-z-text-secondary">{{ efforts[job.spec.effort] }}</span>
           </div>
-          <button type="button" class="min-w-0 text-left" :aria-label="`查看 ${job.account.name} 的结果`" @click="desk.navigate('report', job)">
+          <button type="button" class="min-w-0 text-left" :aria-label="`查看 ${job.account.name} 的结果`" aria-haspopup="dialog" @click="desk.openReport(job, matched)">
             <ResultTag :job="job" />
           </button>
           <div class="text-z-sm tabular-nums text-z-text-secondary">
@@ -141,15 +141,15 @@ async function clear() {
             <ZIconButton size="small" :disabled="desk.occupied.has(job.account.id) || !!desk.busy" :aria-label="`复用 ${job.account.name} 的配置`" @click="desk.configure(job)">
               <RotateCcw :size="15" />
             </ZIconButton>
-            <ZIconButton size="small" type="primary" :aria-label="`打开 ${job.account.name} 的详情`" @click="desk.navigate('report', job)">
+            <ZIconButton size="small" type="primary" :aria-label="`打开 ${job.account.name} 的详情`" aria-haspopup="dialog" @click="desk.openReport(job, matched)">
               <ChevronRight :size="17" />
             </ZIconButton>
           </div>
         </div>
       </div>
       <ZPagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[10, 20, 50]" :total="matched.length" />
-    </ZCard>
-  </section>
+    </div>
+  </ZDialog>
 </template>
 
 <style scoped>

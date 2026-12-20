@@ -8,6 +8,29 @@ use std::{
 
 pub const MAX_PENDING: usize = 100;
 pub const HISTORY: usize = 100;
+pub const MAX_CONCURRENCY: usize = 5;
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(try_from = "usize")]
+pub struct Concurrency(usize);
+
+impl Default for Concurrency {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+impl TryFrom<usize> for Concurrency {
+    type Error = &'static str;
+
+    fn try_from(value: usize) -> Result<Self, Self::Error> {
+        if (1..=MAX_CONCURRENCY).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("并行数须在 1 至 5 之间")
+        }
+    }
+}
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -172,11 +195,21 @@ pub struct Job {
     pub slot: Option<u8>,
 }
 
+impl Job {
+    pub fn start(&mut self) -> Self {
+        self.started_at = Some(now_ms());
+        self.status = Status::Running;
+        self.clone()
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ledger {
     pub sequence: u64,
     pub paused: bool,
+    #[serde(default)]
+    pub concurrency: Concurrency,
     pub pending: VecDeque<Job>,
     pub history: VecDeque<Job>,
     pub preferences: Option<Spec>,
@@ -189,6 +222,7 @@ pub struct Ledger {
 pub enum Action {
     Pause,
     Resume,
+    SetConcurrency { concurrency: Concurrency },
     Cancel { id: u64 },
     CancelBatch { batch: u64 },
     CancelAll { revision: u64 },
@@ -249,57 +283,69 @@ impl Ledger {
         Ok(batch)
     }
 
-    pub fn first(&self) -> Option<&Job> {
-        self.pending.front().filter(|j| j.status != Status::Queued)
-    }
-
-    pub fn start(&mut self) -> Option<Job> {
-        if self.paused || self.first().is_some() {
+    pub fn next_ready(&mut self) -> Option<&mut Job> {
+        if self.paused {
             return None;
         }
-        let job = self.pending.front_mut()?;
-        job.started_at = Some(now_ms());
-        job.status = Status::Running;
-        Some(job.clone())
+        // 启动顺序始终与入队顺序一致。运行中和停止中的账号都占用前面的名额。
+        self.pending
+            .iter_mut()
+            .take(self.concurrency.0)
+            .find(|job| job.status == Status::Queued)
     }
 
-    pub fn finish(&mut self, job: Job) {
-        self.pending.pop_front();
-        self.archive(job);
+    pub fn take_active(&mut self, id: u64) -> Option<Job> {
+        let index = self.pending.iter().position(|job| {
+            job.id == id && matches!(job.status, Status::Running | Status::Cancelling)
+        })?;
+        let job = self.pending.remove(index)?;
         if self.pending.is_empty() {
             self.paused = false;
         }
+        Some(job)
     }
 
-    pub fn interrupt(&mut self) {
-        if let Some(mut job) = self.first().cloned() {
+    pub fn interrupt(&mut self) -> bool {
+        let mut interrupted = false;
+        while let Some(mut job) = self
+            .pending
+            .pop_front_if(|job| job.status != Status::Queued)
+        {
             job.status = Status::Interrupted;
             job.summary = "上次执行中断，未自动重试".to_owned();
             job.finished_at = Some(now_ms());
-            self.finish(job);
+            self.archive(job);
+            interrupted = true;
+        }
+        if interrupted {
             self.paused = !self.pending.is_empty();
         }
+        interrupted
     }
 
-    fn archive(&mut self, job: Job) {
+    pub fn archive(&mut self, job: Job) {
         self.history.push_front(job);
         self.history.truncate(HISTORY);
     }
 
     // 正在执行的账号直到上游操作已结束或关闭才解除占用
-    pub fn apply(&mut self, action: Action) -> Option<u64> {
+    pub fn apply(&mut self, action: Action) -> Vec<u64> {
         match action {
             Action::Pause => {
                 self.paused = !self.pending.is_empty();
-                return None;
+                return vec![];
             }
             Action::Resume => {
                 self.paused = false;
-                return None;
+                return vec![];
+            }
+            Action::SetConcurrency { concurrency } => {
+                self.concurrency = concurrency;
+                return vec![];
             }
             _ => {}
         }
-        let mut stopped = None;
+        let mut stopped = Vec::new();
         let mut retain = VecDeque::new();
         while let Some(mut job) = self.pending.pop_front() {
             let matched = match action {
@@ -316,7 +362,7 @@ impl Ledger {
             } else {
                 if matched {
                     job.status = Status::Cancelling;
-                    stopped = Some(job.id);
+                    stopped.push(job.id);
                 }
                 retain.push_back(job);
             }

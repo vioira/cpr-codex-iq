@@ -6,7 +6,6 @@ import { nonce, topics } from './display'
 import { availableSelection } from './selection'
 
 const key: InjectionKey<ReturnType<typeof createDesk>> = Symbol('evaluation')
-type Page = 'home' | 'history' | 'report'
 
 export function useDesk() {
   const value = inject(key)
@@ -22,9 +21,8 @@ export function provideDesk() {
 }
 
 function createDesk() {
-  const page = ref<Page>('home')
-  const from = ref<'home' | 'history'>('home')
-  const current = shallowRef<Job>()
+  const historyOpen = ref(false)
+  const details = shallowRef<{ jobs: Job[], initialIndex: number }>()
   const snapshot = shallowRef<Snapshot>()
   const prompts = shallowRef<Prompts>()
   const keys = shallowRef<ClientKey[]>([])
@@ -36,6 +34,8 @@ function createDesk() {
   const question = ref<Question>('candy')
   const rp040 = ref(false)
   const selection = ref<string[]>([])
+  const accountSearch = ref('')
+  const chosenOnly = ref(false)
   const catalogBusy = ref(true)
   const catalogError = ref('')
   const syncError = ref('')
@@ -47,6 +47,7 @@ function createDesk() {
 
   const pending = computed(() => snapshot.value?.pending ?? [])
   const history = computed(() => snapshot.value?.history ?? [])
+  const concurrency = computed(() => snapshot.value?.concurrency ?? 1)
   const occupied = computed(() => new Map(pending.value.map(j => [j.account.id, j])))
   const capacity = computed(() => Math.max(0, (snapshot.value?.maxPending ?? 100) - pending.value.length))
   const estimated = computed(() => topics[question.value].calls * selection.value.length)
@@ -68,19 +69,6 @@ function createDesk() {
   let alive = true
   let serverOffset = 0
   let lastRequest: Submission | undefined
-
-  async function navigate(next: Page, job?: Job) {
-    if (next === 'report' && page.value !== next) {
-      from.value = page.value
-      current.value = job
-    }
-    page.value = next
-    actionError.value = ''
-    await nextTick()
-    const panel = document.querySelector<HTMLElement>(`[data-page="${next}"]`)
-    panel?.focus({ preventScroll: true })
-    panel?.scrollIntoView({ block: 'start' })
-  }
 
   function prune() {
     if (catalogBusy.value)
@@ -187,6 +175,13 @@ function createDesk() {
     }
   }
 
+  function openReport(job: Job, jobs = history.value) {
+    // 固定打开时的记录顺序和筛选范围，新完成的测试不会改变正在查看的位置。
+    const initialIndex = jobs.findIndex(item => item.id === job.id)
+    if (initialIndex >= 0)
+      details.value = { jobs, initialIndex }
+  }
+
   async function configure(job: Job) {
     if (busy.value || occupied.value.has(job.account.id))
       return
@@ -197,11 +192,17 @@ function createDesk() {
     question.value = original.question
     rp040.value = original.rp040
     showPrompts.value = false
+    historyOpen.value = false
+    details.value = undefined
+    actionError.value = ''
+    accountSearch.value = ''
+    chosenOnly.value = true
     selection.value = [job.account.id]
-    await navigate('home')
     await loadCatalog('all', true)
     if (!catalogError.value && !selection.value.length)
       actionError.value = '该账号已不可选，请检查账号状态和密钥权限'
+    await nextTick()
+    document.getElementById('account-title')?.focus()
   }
 
   async function mutate(kind: Exclude<typeof busy.value, ''>, run: () => Promise<void>) {
@@ -311,9 +312,9 @@ function createDesk() {
   })
 
   return reactive({
-    page,
-    from,
-    current,
+    historyOpen,
+    details,
+    openReport,
     snapshot,
     prompts,
     keys,
@@ -325,6 +326,8 @@ function createDesk() {
     question,
     rp040,
     selection,
+    accountSearch,
+    chosenOnly,
     catalogBusy,
     catalogError,
     syncError,
@@ -335,13 +338,13 @@ function createDesk() {
     showPrompts,
     pending,
     history,
+    concurrency,
     occupied,
     capacity,
     estimated,
     spec,
     canStart,
     sync,
-    navigate,
     configure,
     importImage,
     start,

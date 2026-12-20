@@ -59,7 +59,7 @@ export const api = {
   accountPage: (clientKeyId: string, model: string, cursor: string | null) =>
     json<AccountPage>('accounts', { clientKeyId, model, cursor }),
   submit: (payload: Submission) => json<{ batch: number, duplicate: boolean }>('submit', payload),
-  control: (action: Action) => json<{ paused: boolean }>('control', action),
+  control: (action: Action) => json<{ paused: boolean, concurrency: number }>('control', action),
   clear: (revision: number) => json<{ cleared: boolean }>('clear', { revision }),
   report: (id: number) => json<Report>('report', { id }),
   questions: () => json<Prompts>('questions'),

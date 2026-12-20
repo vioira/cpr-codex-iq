@@ -8,7 +8,7 @@ const models = ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.3-codex']
 const samples = JSON.parse(readFileSync(new URL('./dubias-sample.json', import.meta.url), 'utf8'))
 let running = 0
 const log = []
-const config = { third: '', delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0 }
+const config = { third: '', delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0, hold: [] }
 
 function answer(text, name) {
   if (text.includes('苹果味')) {
@@ -76,6 +76,8 @@ const server = createServer(async (req, res) => {
     await wait(current.delay)
     if (res.destroyed) return
     send('response.output_text.delta',{...ref,delta:text.slice(i,i+size)})
+    // 首段正文后可独立挂起指定账号，由测试控制完成顺序。
+    while (config.hold.includes(name) && !res.destroyed) await wait(25)
   }
   part.text = text
   msg.content = [part]

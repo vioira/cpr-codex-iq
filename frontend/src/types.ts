@@ -1,7 +1,12 @@
 export type Question = 'candy' | 'fingerprint' | 'pelican' | 'pompeii'
 export type Effort = 'auto' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
 export type Status = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
-export type Action = { action: 'pause' | 'resume' } | { action: 'cancel', id: number } | { action: 'cancelBatch', batch: number } | { action: 'cancelAll', revision: number }
+export type Action
+  = | { action: 'pause' | 'resume' }
+    | { action: 'setConcurrency', concurrency: number }
+    | { action: 'cancel', id: number }
+    | { action: 'cancelBatch', batch: number }
+    | { action: 'cancelAll', revision: number }
 
 export interface Account {
   id: string
@@ -67,10 +72,12 @@ export interface Snapshot {
   revision: number
   now: number
   paused: boolean
+  concurrency: number
+  maxConcurrency: number
   pending: Job[]
   history: Job[]
   preferences: Spec | null
-  progress: Progress | null
+  progress: Progress[]
   rp040Ready: boolean
   maxPending: number
   historyLimit: number

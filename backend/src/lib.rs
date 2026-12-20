@@ -1,4 +1,4 @@
-//! Codex 账号测评插件的管理入口与串行队列
+//! Codex 账号测评插件的管理入口与并行队列
 
 mod api;
 mod catalog;

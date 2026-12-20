@@ -1,17 +1,16 @@
 <script setup lang="ts">
 import type { Job, Report } from '../types'
-import { ZButton, ZCard, ZSegmented } from '@codex-proxy/ui'
-import { ArrowLeft, BookOpen, RotateCcw } from '@lucide/vue'
+import { ZButton, ZSegmented } from '@codex-proxy/ui'
+import { BookOpen } from '@lucide/vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { api, errorText } from '../api'
 import { useDesk } from '../desk'
-import { amount, duration, efforts, formatTime, jobTime, questionLabel, totalTokens } from '../display'
+import { amount, duration, efforts, formatTime, jobTime, totalTokens } from '../display'
 import Artwork from './Artwork.vue'
 import CopyText from './CopyText.vue'
 import FingerprintPanel from './FingerprintPanel.vue'
 import Prompts from './Prompts.vue'
 import PuzzleImage from './PuzzleImage.vue'
-import ResultTag from './ResultTag.vue'
 
 const props = defineProps<{ job: Job }>()
 const desk = useDesk()
@@ -25,7 +24,6 @@ const rounds = computed(() => report.value?.samples.map((_, i) => ({
   label: `第 ${i + 1} 轮`,
 })) ?? [])
 const verdict = computed(() => report.value?.verdict)
-const locked = computed(() => desk.occupied.has(props.job.account.id))
 const metrics = computed(() => [
   [
     '测试耗时',
@@ -63,31 +61,16 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="grid min-w-0 gap-4 outline-none" tabindex="-1" data-page="report" aria-label="测试详情">
-    <header class="flex flex-wrap items-center gap-2">
-      <ZButton :icon="ArrowLeft" @click="desk.navigate(desk.from)">
-        {{ desk.from === 'home' ? '返回测评' : '返回记录' }}
-      </ZButton>
-      <ZButton class="ml-auto" :icon="RotateCcw" type="primary" :disabled="locked || !!desk.busy" @click="desk.configure(job)">
-        {{ locked ? '账号已在队列' : '复用配置' }}
-      </ZButton>
-    </header>
-    <ZCard class="grid gap-4" padding="compact">
-      <div class="flex flex-wrap items-center gap-2.5">
-        <h2 class="section-title wrap-anywhere">
-          {{ job.account.name }} · {{ questionLabel(job) }}
-        </h2>
-        <ResultTag :job="job" />
-        <span class="ml-auto text-z-sm tabular-nums text-z-text-secondary">{{ formatTime(job.finishedAt, true) }}</span>
-      </div>
-      <div class="flex flex-wrap gap-x-5 gap-y-2 text-z-text-secondary">
+  <div class="grid min-w-0 grid-cols-1 gap-4 text-z-text">
+    <section class="grid min-w-0 grid-cols-1 gap-3">
+      <div class="flex flex-wrap gap-x-5 gap-y-1 text-z-sm wrap-anywhere text-z-text-secondary">
         <span class="wrap-anywhere">请求模型 <b class="text-z-text">{{ job.spec.model }}</b></span>
         <span class="wrap-anywhere">返回模型 <b class="text-z-text">{{ job.observedModel || '—' }}</b></span>
         <span>推理强度 <b class="text-z-text">{{ efforts[job.spec.effort] }}</b></span>
         <span>密钥 <b class="text-z-text">{{ desk.keys.find(k => k.id === job.spec.clientKeyId)?.name ?? `ID · ${job.spec.clientKeyId.slice(-8)}` }}</b></span>
-        <span>批次 #{{ job.batch }}</span>
+        <span class="sm:ml-auto tabular-nums">{{ formatTime(job.finishedAt, true) }} · 批次 #{{ job.batch }}</span>
       </div>
-      <dl class="grid grid-cols-2 gap-3 rounded-z-lg bg-z-fill-alter p-4 sm:grid-cols-5">
+      <dl class="grid grid-cols-2 gap-3 rounded-z-lg bg-z-fill-alter px-4 py-3 wrap-anywhere min-[370px]:grid-cols-3 sm:grid-cols-5 sm:p-4">
         <div v-for="[label, value] in metrics" :key="label">
           <dt class="text-z-sm font-emphasis text-z-text-secondary">
             {{ label }}
@@ -109,20 +92,20 @@ onMounted(load)
         </p>
       </div>
       <Prompts v-else-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" />
-    </ZCard>
-    <ZCard v-if="error" role="alert">
+    </section>
+    <div v-if="error" role="alert" class="rounded-z bg-z-error-container p-3 text-z-error-on-container">
       {{ error }}
       <ZButton variant="link" type="primary" @click="load">
         重新读取
       </ZButton>
-    </ZCard>
-    <ZCard v-else-if="job.slot !== null && !report" role="status">
+    </div>
+    <div v-else-if="job.slot !== null && !report" role="status">
       正在读取报告…
-    </ZCard>
-    <ZCard v-if="report?.fingerprint" padding="compact">
+    </div>
+    <div v-if="report?.fingerprint" class="border-t border-z-split pt-4">
       <FingerprintPanel :analysis="report.fingerprint" />
-    </ZCard>
-    <ZCard v-else-if="verdict && report" padding="compact">
+    </div>
+    <div v-else-if="verdict && report" class="border-t border-z-split pt-4">
       <div v-if="verdict.kind === 'candy'" class="grid gap-2 leading-relaxed">
         <h3 class="text-base font-bold">
           回答 {{ verdict.answer }} 颗 · 参考答案 21 颗
@@ -159,8 +142,8 @@ onMounted(load)
       <p v-else-if="verdict.kind === 'review'" class="text-z-warning-text">
         {{ verdict.reason }}
       </p>
-    </ZCard>
-    <ZCard v-if="sample" padding="compact" class="grid min-w-0 gap-3">
+    </div>
+    <section v-if="sample" class="grid min-w-0 grid-cols-1 gap-3 border-t border-z-split pt-4">
       <div class="flex flex-wrap items-center gap-3">
         <h3 class="mr-auto text-base font-bold">
           {{ job.spec.question === 'pelican' ? 'SVG 源码' : '原始回答' }}
@@ -178,6 +161,6 @@ onMounted(load)
         <span>本轮 Token {{ amount(totalTokens(sample.tokens)) }}</span>
         <span class="wrap-anywhere">请求 ID {{ sample.requestId }}</span>
       </div>
-    </ZCard>
-  </section>
+    </section>
+  </div>
 </template>

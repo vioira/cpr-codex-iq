@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ZButton, ZCard, ZSelect } from '@codex-proxy/ui'
+import { ZButton, ZCard, ZSegmented, ZSelect } from '@codex-proxy/ui'
 import { BookOpen, ChevronUp, Upload } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { useDesk } from '../desk'
@@ -19,6 +19,10 @@ const keyOptions = computed(() => desk.keys.map(k => ({
     : '',
 })))
 const models = computed(() => desk.models.map(value => ({ label: value, value })))
+const parallelOptions = computed(() => Array.from({ length: desk.snapshot?.maxConcurrency ?? 5 }, (_, index) => ({
+  label: String(index + 1),
+  value: String(index + 1),
+})))
 const disabled = computed(() => !!desk.busy || desk.catalogBusy)
 const puzzleOptions = computed(() => [
   { label: '花园壁画', value: 'garden' },
@@ -57,6 +61,14 @@ async function onFile() {
         <span id="effort-label">推理强度</span>
         <ZSelect v-model="desk.effort" :options="effortOptions" aria-labelledby="effort-label" :disabled="!!desk.busy" />
       </div>
+      <div class="control">
+        <span id="concurrency-label" title="对所有批次即时生效，调低并行数不会中断已启动的测试">队列并行数</span>
+        <ZSegmented
+          aria-labelledby="concurrency-label" :options="parallelOptions" :model-value="String(desk.concurrency)"
+          :disabled="!desk.snapshot || !!desk.busy || !!desk.syncError"
+          @update:model-value="desk.control({ action: 'setConcurrency', concurrency: Number($event) })"
+        />
+      </div>
       <ZButton
         :icon="desk.showPrompts ? ChevronUp : BookOpen" :aria-expanded="desk.showPrompts"
         @click="desk.showPrompts = !desk.showPrompts"
@@ -89,7 +101,7 @@ async function onFile() {
 <style scoped>
 .settings {
   display: grid;
-  grid-template-columns: 1fr 1.18fr 0.84fr auto;
+  grid-template-columns: 1fr 1.18fr 0.94fr minmax(11rem, 0.9fr) auto;
   gap: 16px;
   align-items: end;
 }
@@ -105,10 +117,18 @@ async function onFile() {
   line-height: 1.4;
 }
 
-@media (max-width: 735px) {
+.control :deep([role='radio'][aria-checked='true']) {
+  color: var(--z-color-primary-on-container);
+  font-weight: 750;
+}
+
+@media (max-width: 879px) {
   .settings {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+  .settings > :last-child {
+    grid-column: 1 / -1;
   }
 }
 
@@ -125,6 +145,9 @@ async function onFile() {
   }
   .control > span {
     text-align: right;
+  }
+  .control :deep([role='radio']) {
+    padding-inline: 0.25rem;
   }
 }
 </style>

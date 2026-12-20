@@ -15,11 +15,13 @@ body {
 }
 
 #app {
+  /* 宿主按内容自动拉长 iframe。让测评区独立滚动，弹框始终留在可视区。 */
+  max-height: max(16rem, var(--plugin-viewport-height, 100dvh));
   min-height: inherit;
+  overflow-y: auto;
 }
 
-main,
-[data-page] {
+main {
   grid-template-columns: minmax(0, 1fr);
 }
 
