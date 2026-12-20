@@ -1,5 +1,5 @@
 // 本机集成测试专用的 Responses 上游，不记录凭据或题目原文
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -10,7 +10,7 @@ let running = 0
 const log = []
 const config = { third: '', delay: 190, fail: '', noUsage: false, wrong: '', openDelay: 0, hold: [] }
 
-function answer(text, name) {
+function answer(text, name, image) {
   if (text.includes('苹果味')) {
     return ['candy', name === config.wrong ? '答案：22' : '取 9 颗圆形和 12 颗五角星。圆形中必有苹果或桃子，五角星中两种口味都有。枚举两种形状的最坏分布可知少一颗不能保证。\n答案：21']
   }
@@ -18,7 +18,10 @@ function answer(text, name) {
     return ['pelican', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250"><rect width="500" height="250" fill="#faf7ee"/><g stroke="#415c62" stroke-width="5" fill="none"><circle cx="154" cy="174" r="52"/><circle cx="352" cy="174" r="52"/><path stroke="#129a89" d="M154 174l56-81 34 81zM244 174l78-79 30 79M322 95H210m112 0-11-20h28"/></g><path d="M174 40q-23 63 56 60l58-53q-30-56-53-10l-9 10z" fill="white" stroke="#415c62" stroke-width="4"/><path d="M260 35h117q-90 46-117 0M237 99l25 38-23 37h23" fill="#e7a33a" stroke="#e7a33a" stroke-width="6"/><circle fill="#243b39" cx="265" cy="29" r="4"/><g stroke="#76979f" stroke-width="2"><path d="M103 174h102M154 122v104"/><animateTransform attributeName="transform" type="rotate" from="0 154 174" to="360 154 174" dur="2s" repeatCount="indefinite"/></g></svg>']
   }
   if (text.includes('庞贝')) {
-    const edges = 'AD AF AH AI AB BE BF BI CD CE CG CI DG DH DI EI'.split(' ').map(([a,b]) => ({a, b}))
+    const pairs = image?.startsWith('data:image/png;base64,')
+      ? 'AF BC BG BH CF CG CH DE DH DI FG HI CD DF EI'
+      : 'AD AF AH AI AB BE BF BI CD CE CG CI DG DH DI EI'
+    const edges = pairs.split(' ').map(([a, b]) => ({ a, b }))
     return ['pompeii', JSON.stringify({edges})]
   }
   const index = log.filter(e => e.name === name && e.question === 'fingerprint').length % 3
@@ -45,8 +48,13 @@ const server = createServer(async (req, res) => {
   if (url.pathname.endsWith('/models'))
     return json({object:'list',data:models.map(id => ({id,object:'model',owned_by:'local',created:1700000000}))})
   if (!url.pathname.endsWith('/responses')) return json({error:{message:'Unknown mock endpoint'}},404)
-  const [question, text, round] = answer(JSON.stringify(params.input),name)
-  const entry = { name, question, round, model:params.model, effort:params.reasoning?.effort, image:JSON.stringify(params.input).includes('data:image/'), running:++running, start:Date.now() }
+  const image = params.input.flatMap(item => item.content).find(part => part.type === 'input_image')?.image_url
+  const [question, text, round] = answer(JSON.stringify(params.input), name, image)
+  const entry = {
+    name, question, round, model: params.model, effort: params.reasoning?.effort,
+    imageSha256: image && createHash('sha256').update(image.split(',')[1], 'base64').digest('hex'),
+    running: ++running, start: Date.now(),
+  }
   log.push(entry)
   res.on('close', () => {
     --running

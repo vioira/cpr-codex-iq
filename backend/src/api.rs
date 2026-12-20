@@ -39,10 +39,10 @@ pub fn registration() -> ManagementRegistration {
             vec![content.into(), JSON.into()]
         },
     };
-    let post = |path: &str, content: &str| ManagementRoute {
+    let post = |path: &str| ManagementRoute {
         method: "POST".into(),
         path: path.into(),
-        request_content_types: vec![content.into()],
+        request_content_types: vec![JSON.into()],
         response_content_types: vec![JSON.into()],
     };
     let routes = vec![
@@ -51,13 +51,13 @@ pub fn registration() -> ManagementRegistration {
         get("api/questions", JSON),
         get("api/puzzle", "image/jpeg"),
         get("api/solution", "image/jpeg"),
-        post("api/models", JSON),
-        post("api/accounts", JSON),
-        post("api/submit", JSON),
-        post("api/control", JSON),
-        post("api/report", JSON),
-        post("api/clear", JSON),
-        post("api/rp040", "image/png"),
+        get("api/rp040", "image/png"),
+        post("api/models"),
+        post("api/accounts"),
+        post("api/submit"),
+        post("api/control"),
+        post("api/report"),
+        post("api/clear"),
     ];
     ManagementRegistration {
         routes,
@@ -181,7 +181,6 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
                 "history": ledger.history,
                 "preferences": ledger.preferences,
                 "progress": queue.progress(),
-                "rp040Ready": queue.rp040.get().is_some(),
                 "maxPending": domain::MAX_PENDING,
                 "historyLimit": domain::HISTORY,
             }))
@@ -195,6 +194,7 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
         })),
         ("GET", "api/puzzle") => Ok(bytes(200, "image/jpeg", exam::PUZZLE.to_vec())),
         ("GET", "api/solution") => Ok(bytes(200, "image/jpeg", exam::SOLUTION.to_vec())),
+        ("GET", "api/rp040") => Ok(bytes(200, "image/png", exam::RP040.to_vec())),
         ("POST", path @ ("api/models" | "api/accounts")) => {
             let query: CatalogQuery = decode(body)?;
             let key = &query.client_key_id;
@@ -216,12 +216,6 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
                 return Err(bad("账号列表游标无效，请重新加载"));
             }
             reply(catalog::account_page(host, key, &model, query.cursor, None).await?)
-        }
-        ("POST", "api/rp040") => {
-            let image = exam::rp040_data(body)
-                .ok_or_else(|| bad("题图校验失败，请选择 RP040 v3 的原始 question.png"))?;
-            queue.rp040.get_or_init(|| image);
-            reply(json!({"ready": true}))
         }
         ("POST", "api/report") => {
             let Lookup { id } = decode(body)?;

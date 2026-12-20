@@ -9,11 +9,9 @@ license = "Apache-2.0"
 [dependencies]
 dubias-offline = { path = "vendor/dubias" }
 base64 = "0.23.0"
-hex = "0.4.3"
 gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "886aff35b546ec9e4a405ce9611882ebeb0b2c40", features = ["io"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-sha2 = "0.11"
 tokio = { version = "1.52.3", default-features = false, features = ["io-std", "macros", "rt", "sync", "time"] }
 
 [lints.rust]

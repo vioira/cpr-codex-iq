@@ -2,7 +2,7 @@
 import { ZButton, ZDialog } from '@codex-proxy/ui'
 import { computed } from 'vue'
 import { useDesk } from '../desk'
-import { accountSubtitle, efforts, topics } from '../display'
+import { accountSubtitle, efforts, questionLabel } from '../display'
 
 defineEmits<{ close: [], confirm: [] }>()
 const desk = useDesk()
@@ -21,7 +21,7 @@ const submitting = computed(() => desk.busy === 'submit')
   >
     <div class="grid gap-1 wrap-anywhere max-[492px]:pl-5">
       <p class="font-bold">
-        {{ topics[desk.question].name }}{{ desk.spec.rp040 ? ' RP040' : '' }} · {{ accounts.length }} 个账号，预计 {{ desk.estimated }} 次请求
+        {{ questionLabel(desk) }} · {{ accounts.length }} 个账号，预计 {{ desk.estimated }} 次请求
       </p>
       <p class="flex flex-wrap gap-x-3 text-z-sm text-z-text-secondary">
         <span>{{ desk.model }} · {{ efforts[desk.effort] }}</span>

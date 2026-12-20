@@ -17,7 +17,7 @@ const hasMultiple = computed(() => desk.pending[0]?.batch !== desk.pending.at(-1
 const latest = computed(() => desk.history.slice(0, desk.pending.length > 2
   ? 3
   : 4))
-const waitingForImage = computed(() => !desk.snapshot?.rp040Ready && queued.value[0]?.spec.rp040)
+
 function requestCancel(job: Job) {
   const action: Action = { action: 'cancel', id: job.id }
   if (job.status === 'queued') {
@@ -118,7 +118,7 @@ watch(() => desk.snapshot?.revision, () => {
           </ZButton>
         </div>
         <p v-if="paused" class="mb-2 rounded-z bg-z-warning-container px-3 py-2 text-z-sm text-z-warning-on-container">
-          {{ waitingForImage ? '请选择庞贝题并重新导入 RP040 题图，再继续队列' : '已暂停调度，正在测试的账号会继续完成当前题目' }}
+          已暂停调度，正在测试的账号会继续完成当前题目
         </p>
         <p v-else-if="active > desk.concurrency" class="mb-2 rounded-z bg-z-fill-alter px-3 py-2 text-z-sm text-z-text-secondary">
           并行数已调至 {{ desk.concurrency }}，已启动的测试会继续完成

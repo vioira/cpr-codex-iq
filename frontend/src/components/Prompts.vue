@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { Question } from '../types'
 import { ZButton } from '@codex-proxy/ui'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, errorText } from '../api'
 import { useDesk } from '../desk'
 import { topics } from '../display'
 import PuzzleImage from './PuzzleImage.vue'
 
-defineProps<{ question: Question, rp040: boolean }>()
+const props = defineProps<{ question: Question, rp040: boolean, hideImage?: boolean }>()
+const imageKind = computed(() => props.rp040 ? 'rp040' : 'puzzle')
 const desk = useDesk()
 const error = ref('')
 async function load() {
@@ -54,8 +55,8 @@ onMounted(load)
       可从结构、动作协调性与画面表现判断，结果详情提供预览和源码
     </p>
     <template v-else>
-      <p>请选择支持图片输入的模型。按碎片间的相邻关系计算 F1，满分为 100%</p>
-      <PuzzleImage v-if="!rp040" kind="puzzle" />
+      <p>按碎片间的相邻关系计算 F1，满分为 100%{{ rp040 ? '。CD、DF、EI 三对不计入评分' : '' }}</p>
+      <PuzzleImage v-if="!hideImage" :key="imageKind" :kind="imageKind" />
     </template>
   </div>
 </template>

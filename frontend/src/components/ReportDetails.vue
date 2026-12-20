@@ -91,7 +91,7 @@ onMounted(load)
           <b>第 {{ i + 1 }} 轮 · {{ item.expectedCount }} 个整数</b> {{ item.prompt || '旧版记录未保存题面' }}
         </p>
       </div>
-      <Prompts v-else-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" />
+      <Prompts v-else-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" :hide-image="verdict?.kind === 'pompeii'" />
     </section>
     <div v-if="error" role="alert" class="rounded-z bg-z-error-container p-3 text-z-error-on-container">
       {{ error }}
@@ -134,7 +134,8 @@ onMounted(load)
         <p class="text-z-sm text-z-text-secondary">
           F1 = 2 × 正确数 ÷（预测数 + 标准数）{{ job.spec.rp040 ? '，不计 CD、DF、EI 三对' : '' }}
         </p>
-        <div v-if="!job.spec.rp040" class="grid gap-4 md:grid-cols-2">
+        <PuzzleImage v-if="job.spec.rp040" kind="rp040" />
+        <div v-else class="grid gap-4 md:grid-cols-2">
           <PuzzleImage kind="puzzle" />
           <PuzzleImage kind="solution" />
         </div>

@@ -17,8 +17,13 @@ Garden puzzle derived from the public-domain Pompeii fresco
 https://commons.wikimedia.org/wiki/File:Garden_m_Fountain_Frieze_Ducks_fresco_House_of_the_Bear_Pompeii.jpg
 The puzzle cuts, shuffled layout and adjacency key are original to this plugin.
 
-No RePAIR image is included. Optional RP040 v3 evaluation follows the public
-adjacency data at https://codexradar.com/data/pompeii-rp040-comparison.json
+RP040 v3 question image (assets/pompeii-rp040.png)
+Fresco fragments from the RePAIR dataset, Tsesmelis et al., NeurIPS 2024.
+https://zenodo.org/records/15800029
+The image is distributed by permission in this repository and plugin packages.
+It is licensed separately from the Apache-2.0 plugin code.
+Adjacency data from https://codexradar.com/data/pompeii-rp040-comparison.json
+
 The candy puzzle uses the same quantities as https://github.com/haowang02/codex-candy-eval
 
 Frontend dependency notices are generated during the GitHub Actions build

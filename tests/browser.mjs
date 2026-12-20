@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
+import manifest from '../plugin.json' with { type: 'json' }
 import { connect, eventually, mock, origin } from './host.mjs'
 
 const api = await connect()
@@ -30,6 +31,8 @@ const report = ui.getByRole('dialog', { name: '测试详情' })
 const history = ui.getByRole('region', { name: '全部记录' })
 const previous = report.getByRole('button', { name: '上一条结果' })
 const next = report.getByRole('button', { name: '下一条结果' })
+const version = ui.getByText('v' + manifest.version, { exact: true })
+const variant = ui.getByRole('combobox', { name: '题图' })
 const concurrency = ui.getByRole('radiogroup', { name: '队列并行数' })
 const parallelism = value => concurrency.getByRole('radio', { name: String(value), exact: true })
 const closeReport = async () => {
@@ -37,6 +40,16 @@ const closeReport = async () => {
   await report.waitFor({ state: 'hidden' })
 }
 const latest = ui.locator('[aria-labelledby="recent-title"]')
+async function reportLayout() {
+  await ui.locator('.z-modal-enter-active').first().waitFor({ state: 'detached' })
+  return report.evaluate((dialog) => {
+    const { top, height } = dialog.getBoundingClientRect()
+    const header = dialog.querySelector('header').getBoundingClientRect()
+    const arrow = dialog.querySelector('[aria-label="下一条结果"]').getBoundingClientRect()
+    return [top, height, header.bottom, arrow.x, arrow.y].map(Math.round)
+  })
+}
+
 const capture = async (name) => {
   await ui.locator('.z-modal-enter-active').first().waitFor({ state: 'detached' })
   // 等待勾选标记的颜色过渡完成，避免截到序号已更新而复选框还没亮起的中间帧。
@@ -64,6 +77,7 @@ let stage = '管理页加载'
 try {
   await page.goto(origin + api.route, { waitUntil: 'domcontentloaded' })
   await row('竹影').waitFor()
+  await version.waitFor()
   await fit()
   assert.equal(await ui.locator('.topic').count(), 4)
   assert.equal(await concurrency.getByRole('radio').count(), 5)
@@ -214,11 +228,23 @@ try {
   })
   await capture('pompeii')
   assert.ok(await previous.isDisabled())
+  stage = '不同题目切换时报告高度和翻页按钮保持不动'
+  const desktopLayout = await reportLayout()
+  await report.locator('.z-scrollbar-hidden').first().evaluate(el => el.scrollTop = el.scrollHeight)
   await next.click()
+  assert.deepEqual(await reportLayout(), desktopLayout)
   await report.getByText('指纹推测', { exact: true }).waitFor()
   assert.equal(await report.locator('img').count(), 0)
-  await previous.click()
+  assert.equal(await report.locator('.z-scrollbar-hidden').first().evaluate(el => el.scrollTop), 0)
+  for (const heading of [/鹈鹕骑自行车/, /参考答案 21 颗/]) {
+    await next.click()
+    await report.getByRole('heading', { name: heading }).waitFor()
+    assert.deepEqual(await reportLayout(), desktopLayout)
+  }
+  for (let i = 0; i < 3; i++)
+    await previous.click()
   await report.getByText(/花园壁画 · F1/).waitFor()
+  assert.deepEqual(await reportLayout(), desktopLayout)
   await page.keyboard.press('Escape')
   await report.waitFor({ state: 'hidden' })
   assert.ok(await latest.locator('button:focus').count())
@@ -290,6 +316,7 @@ try {
   assert.ok(await row('青岚').locator('input').isChecked())
   await page.setViewportSize({ width: 320, height: 700 })
   await eventually('320 px 窄屏', () => ui.locator('body').evaluate(b => b.clientWidth <= 320))
+  assert.ok(await version.isVisible())
   await fit()
   stage = '窄屏指纹报告和部分排名'
   await mock({ reset: true, third: 'fail', delay: 10 })
@@ -304,6 +331,13 @@ try {
   assert.ok(!(await report.locator('ol').innerText()).includes('%'))
   await fit()
   await capture('mobile-report')
+  const mobileLayout = await reportLayout()
+  await next.click()
+  await report.getByText(/花园壁画 · F1/).waitFor()
+  assert.deepEqual(await reportLayout(), mobileLayout)
+  await report.getByRole('button', { name: '查看题目' }).click()
+  await report.getByText(/满分为 100%/).waitFor()
+  assert.deepEqual(await reportLayout(), mobileLayout)
   await mock({ third: '' })
   await closeReport()
   stage = '历史筛选和复用配置'
@@ -421,8 +455,48 @@ try {
   assert.ok(await button('开始测试').evaluate(el =>
     el.getBoundingClientRect().bottom <= el.closest('#app').getBoundingClientRect().bottom,
   ), '720p 窗口下增加题图设置后仍能直接操作')
+  console.log('✓ 第二页记录定位、切换结果与展开题面时弹框不移位、720p 首屏布局')
+
+  stage = '内置 RP040 v3 预览、直接测试与配置复用'
+  await button('查看题目').click()
+  await ui.locator('figure img[src^="data:image/jpeg"]').waitFor()
+  await variant.click()
+  await ui.getByRole('option', { name: 'RP040 v3' }).click()
+  const rp040Image = ui.locator('figure img[src^="data:image/png"]')
+  await rp040Image.waitFor()
+  await eventually('RP040 原图尺寸', () => rp040Image.evaluate(img => img.naturalWidth === 1406 && img.naturalHeight === 1256))
+  assert.equal(await ui.locator('input[type=file]').count(), 0)
+  await button('收起题目').click()
+  await row('云端').click()
+  await button('开始测试').click()
+  const result = latest.locator('button').filter({ hasText: 'RP040 v3' }).first()
+  await result.waitFor()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await row('云端').waitFor()
+  assert.match(await variant.innerText(), /RP040 v3/)
+  await variant.click()
+  await ui.getByRole('option', { name: '花园壁画' }).click()
+  assert.match(await variant.innerText(), /花园壁画/)
+  await page.setViewportSize({ width: 1440, height: 1040 })
+  await result.click()
+  await report.getByText(/RP040 v3 · F1 100.00%/).waitFor()
+  const score = report.locator('header').getByText('F1 · 100.0%', { exact: true })
+  assert.ok(await score.evaluate(el => el.scrollWidth <= el.clientWidth + 1), '弹框标题应完整显示 F1 得分')
+  await report.locator('figure img[src^="data:image/png"]').waitFor()
+  assert.equal(await report.locator('img').count(), 1)
+  const rp040Layout = await reportLayout()
+  await button('放大').click()
+  await fit()
+  assert.deepEqual(await reportLayout(), rp040Layout)
+  await button('还原').click()
+  await report.locator('figure').evaluate(figure => figure.scrollIntoView({ block: 'center' }))
+  await capture('rp040')
+  await button('复用配置').click()
+  await report.waitFor({ state: 'hidden' })
+  await row('云端').locator('input:checked').waitFor({ state: 'attached' })
+  assert.match(await variant.innerText(), /RP040 v3/)
   assert.deepEqual(errors, [])
-  console.log('✓ 第二页记录定位、窄屏操作区和 720p 首屏布局')
+  console.log('✓ 插件版本、内置 RP040 v3 题图切换和缩放、刷新恢复与复用配置')
 }
 catch (error) {
   console.error(`::error::浏览器验收失败 · ${stage} · ${error.name}`)

@@ -1,5 +1,6 @@
 // 在空白的官方宿主上安装真实的 tar.gz，所有模型请求都发往 mock-upstream.mjs。
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { connect, eventually, mock } from './host.mjs'
 
 const api = await connect(process.argv[2], process.argv[3])
@@ -60,8 +61,8 @@ const mixed = await api.idle()
 const log = (await mock()).log
 assert.deepEqual(log.map(i => i.name), ['test-3', 'test-3', 'test-3', 'test-4', 'test-4', 'test-4', 'test-0', 'test-1'])
 assert.ok(log.every(i => i.running === 1 && i.effort === undefined))
-assert.equal(log.filter(i => i.image).length, 1)
-assert.ok(log.at(-1).image)
+assert.equal(log.filter(i => i.imageSha256).length, 1)
+assert.equal(log.at(-1).imageSha256, createHash('sha256').update(new Uint8Array(await api('puzzle'))).digest('hex'))
 const report = j => api('report', { id: j.id })
 const fp = await report(mixed.history[2])
 assert.equal(fp.verdict.kind, 'fingerprint')
@@ -79,6 +80,28 @@ assert.equal(puzzle.verdict.score, 93.75)
 assert.deepEqual(puzzle.verdict.extra, ['AB'])
 assert.deepEqual(puzzle.verdict.missing, ['FI'])
 console.log('✓ 指纹整组串行、SVG、真实图片输入、庞贝 F1 和自动强度')
+
+const rp040Hash = '7d5e430b74c371bf1e8c221c6e8080a0e7b486d0567ff012486e27ecf83e3c44'
+assert.equal(createHash('sha256').update(new Uint8Array(await api('rp040'))).digest('hex'), rp040Hash)
+await configure({ delay: 20, hold: ['test-3'] })
+const rp040 = api.batch('pompeii', [3, 4])
+rp040.spec.rp040 = true
+await submit(rp040)
+await eventually('首个 RP040 请求已发送', async () => (await mock()).running === 1)
+await api('control', { action: 'pause' })
+await mock({ hold: [] })
+await eventually('第二个 RP040 任务保持排队', async () => {
+  const current = await api('status')
+  return current.paused && current.pending.length === 1 && current.pending[0].status === 'queued' && current.pending[0].spec.rp040
+})
+await api('control', { action: 'resume' })
+const rp040State = await api.idle()
+assert.equal(rp040State.preferences.rp040, true)
+assert.deepEqual((await mock()).log.map(i => i.imageSha256), [rp040Hash, rp040Hash])
+const rp040Report = await report(rp040State.history[0])
+assert.equal(rp040Report.verdict.score, 100)
+assert.deepEqual(rp040Report.verdict.ignored, ['CD', 'DF', 'EI'])
+console.log('✓ RP040 v3 无需上传，预览与模型收到的题图摘要一致，三对争议边不计入评分')
 
 await configure({ delay: 8, third: 'long' })
 await submit(api.batch('fingerprint', [0]))

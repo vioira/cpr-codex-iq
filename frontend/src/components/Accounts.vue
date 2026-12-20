@@ -219,9 +219,6 @@ async function submit() {
           <template v-if="count > desk.capacity || !desk.capacity">
             当前还可加入 {{ desk.capacity }} 个账号
           </template>
-          <template v-else-if="desk.spec.rp040 && !desk.snapshot?.rp040Ready">
-            请先导入 RP040 题图
-          </template>
           <template v-else-if="count">
             预计 {{ desk.estimated }} 次请求<span class="hidden min-[540px]:inline"> · {{ count === 1 ? '计入密钥用量' : '按勾选顺序启动' }}</span>
           </template>

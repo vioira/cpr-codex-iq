@@ -3,6 +3,7 @@ import { ZButton, ZConfigProvider, ZDialog } from '@codex-proxy/ui'
 import { zhHans } from '@codex-proxy/ui/locale'
 import { ArrowUpRight, BookMarked, ChevronDown, History, ListChecks, SlidersHorizontal } from '@lucide/vue'
 import { onUnmounted, ref, watch } from 'vue'
+import { version } from '../../plugin.json'
 import Accounts from './components/Accounts.vue'
 import HistoryPage from './components/HistoryPage.vue'
 import QueuePanel from './components/QueuePanel.vue'
@@ -31,11 +32,8 @@ watch([
   () => desk.page,
   () => desk.details,
 ], () => queueOpen.value = false)
-watch([
-  () => desk.catalogError,
-  () => desk.spec.rp040 && !desk.snapshot?.rp040Ready,
-], ([error, missingImage]) => {
-  if (error || missingImage)
+watch(() => desk.catalogError, (error) => {
+  if (error)
     settingsOpen.value = true
 })
 
@@ -67,21 +65,26 @@ async function openRepository(event: MouseEvent) {
       </div>
       <section v-show="desk.page === 'home'" class="home grid min-w-0 gap-3" data-page="home" aria-label="账号测评">
         <header class="grid min-w-0 gap-2.5">
-          <a
-            v-if="host?.page?.titleHref !== repository"
-            :href="repository" target="_blank" rel="noopener noreferrer"
-            class="group inline-flex w-fit flex-wrap items-center gap-x-3 rounded-z-sm text-z-text-secondary hover:text-z-primary-text"
-            aria-label="打开 Codex 账号测评的 GitHub 仓库" @click="openRepository"
-          >
-            <h1 v-if="!host?.page" class="text-xl font-heavy text-z-text group-hover:text-z-primary-text sm:text-2xl">
-              Codex 账号测评
-            </h1>
-            <span class="inline-flex min-h-7 items-center gap-1.5 rounded-z border border-z-border-secondary bg-z-bg-container px-2 text-z-sm font-emphasis group-hover:border-z-primary">
-              <BookMarked :size="15" aria-hidden="true" />
-              GitHub<span v-if="host?.page">· vioira/cpr-codex-iq</span>
-              <ArrowUpRight :size="15" aria-hidden="true" />
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-z-sm text-z-text-secondary">
+            <a
+              v-if="host?.page?.titleHref !== repository"
+              :href="repository" target="_blank" rel="noopener noreferrer"
+              class="group inline-flex flex-wrap items-center gap-x-3 rounded-z-sm hover:text-z-primary-text"
+              aria-label="打开 Codex 账号测评的 GitHub 仓库" @click="openRepository"
+            >
+              <h1 v-if="!host?.page" class="text-xl font-heavy text-z-text group-hover:text-z-primary-text sm:text-2xl">
+                Codex 账号测评
+              </h1>
+              <span class="inline-flex min-h-7 items-center gap-1.5 rounded-z border border-z-border-secondary bg-z-bg-container px-2 font-emphasis group-hover:border-z-primary">
+                <BookMarked :size="15" aria-hidden="true" />
+                GitHub<span v-if="host?.page" class="hidden min-[380px]:inline">· vioira/cpr-codex-iq</span>
+                <ArrowUpRight :size="15" aria-hidden="true" />
+              </span>
+            </a>
+            <span class="inline-flex items-center gap-1.5">
+              当前版本 <b class="rounded-z-sm bg-z-fill-tertiary px-1.5 py-0.5 font-mono tabular-nums">v{{ version }}</b>
             </span>
-          </a>
+          </div>
           <div v-if="compact" class="quick-actions grid grid-cols-2 gap-2">
             <ZButton
               :icon="ListChecks" aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`"
@@ -101,7 +104,7 @@ async function openRepository(event: MouseEvent) {
             :class="{ 'host-settings': host?.page }" aria-controls="settings" :aria-expanded="settingsOpen" aria-label="测试设置" @click="settingsOpen = !settingsOpen"
           >
             <SlidersHorizontal :size="15" class="shrink-0 text-z-text-secondary" aria-hidden="true" />
-            <span class="mr-auto truncate">{{ desk.model || '选择模型' }} · {{ efforts[desk.effort] }} · {{ desk.concurrency }} 路并行</span>
+            <span class="mr-auto truncate">{{ desk.spec.rp040 ? 'RP040 v3 · ' : '' }}{{ desk.model || '选择模型' }} · {{ efforts[desk.effort] }} · {{ desk.concurrency }} 路并行</span>
             <span class="shrink-0 text-z-primary-text">{{ settingsOpen ? '收起' : '设置' }}</span>
             <ChevronDown :size="15" class="shrink-0 text-z-primary-text" :class="{ 'rotate-180': settingsOpen }" aria-hidden="true" />
           </button>

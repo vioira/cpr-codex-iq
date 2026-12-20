@@ -1,4 +1,4 @@
-import type { AccountPage, Action, ClientKey, Prompts, Report, Snapshot, Submission } from './types'
+import type { AccountPage, Action, ClientKey, Prompts, PuzzleKind, Report, Snapshot, Submission } from './types'
 
 const decoder = new TextDecoder()
 const missingHost = '请从 Codex Proxy 的插件管理页面打开测评'
@@ -27,12 +27,8 @@ async function request(path: string, data?: unknown) {
     : {
         method: 'POST',
         path: target,
-        ...(data instanceof ArrayBuffer
-          ? { contentType: 'image/png', body: data }
-          : {
-              contentType: 'application/json',
-              body: JSON.stringify(data),
-            }),
+        contentType: 'application/json',
+        body: JSON.stringify(data),
       })
   if (response.status < 200 || response.status >= 300) {
     let message = ''
@@ -44,12 +40,12 @@ async function request(path: string, data?: unknown) {
     catch {}
     throw new ApiError(message || '插件请求失败，请稍后重试', response.status)
   }
-  return response.body
+  return response
 }
 
 async function json<T>(path: string, data?: unknown): Promise<T> {
-  const raw = await request(path, data)
-  return JSON.parse(decoder.decode(raw))
+  const { body } = await request(path, data)
+  return JSON.parse(decoder.decode(body))
 }
 
 export const api = {
@@ -63,14 +59,13 @@ export const api = {
   clear: (revision: number) => json<{ cleared: boolean }>('clear', { revision }),
   report: (id: number) => json<Report>('report', { id }),
   questions: () => json<Prompts>('questions'),
-  importImage: (bytes: ArrayBuffer) => json<{ ready: boolean }>('rp040', bytes),
-  image: async (kind: 'puzzle' | 'solution') => {
-    const image = await request(kind)
+  image: async (kind: PuzzleKind) => {
+    const { body, contentType } = await request(kind)
     return new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result))
       reader.onerror = () => reject(new ApiError('无法读取题图'))
-      reader.readAsDataURL(new Blob([image], { type: 'image/jpeg' }))
+      reader.readAsDataURL(new Blob([body], { type: contentType }))
     })
   },
 }

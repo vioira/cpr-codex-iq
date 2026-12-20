@@ -6,7 +6,6 @@ use crate::domain::{Job, Question, Tokens};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use std::sync::LazyLock;
 
 const CANDY: &str = "一个不透明的袋子里有圆形、五角星形两种糖果。圆形中苹果味 7 颗、桃子味 9 颗、西瓜味 8 颗；五角星形中苹果味 7 颗、桃子味 6 颗、西瓜味 4 颗。你可以在袋内凭手感挑选形状，但无法分辨口味。活动前要决定取出的数量，取出后不放回。最少要取多少颗，才能保证其中有一颗苹果味和一颗桃子味且二者形状不同？两种形状与口味的搭配均可。请给出简短的最优性证明，最后单独写一行“答案：数字”。";
@@ -17,15 +16,12 @@ const POMPEII: &str = r#"图中是同一幅庞贝壁画的 9 块碎片 A 到 I�
 
 pub const PUZZLE: &[u8] = include_bytes!("../../assets/pompeii.jpg");
 pub const SOLUTION: &[u8] = include_bytes!("../../assets/pompeii-key.jpg");
-const RP040_HASH: &str = "7d5e430b74c371bf1e8c221c6e8080a0e7b486d0567ff012486e27ecf83e3c44";
+pub const RP040: &[u8] = include_bytes!("../../assets/pompeii-rp040.png");
 
-static IMAGE: LazyLock<String> =
+static GARDEN_IMAGE: LazyLock<String> =
     LazyLock::new(|| format!("data:image/jpeg;base64,{}", STANDARD.encode(PUZZLE)));
-
-pub fn rp040_data(bytes: &[u8]) -> Option<String> {
-    (bytes.len() == 279909 && hex::encode(Sha256::digest(bytes)) == RP040_HASH)
-        .then(|| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
-}
+static RP040_IMAGE: LazyLock<String> =
+    LazyLock::new(|| format!("data:image/png;base64,{}", STANDARD.encode(RP040)));
 
 pub struct Round {
     pub prompt: String,
@@ -55,13 +51,13 @@ pub fn rounds(question: Question) -> Result<Vec<Round>, String> {
     }])
 }
 
-pub fn request_body(job: &Job, prompt: &str, rp040: Option<&str>) -> Option<Value> {
+pub fn request_body(job: &Job, prompt: &str) -> Value {
     let mut content = vec![json!({ "type": "input_text", "text": prompt })];
     if job.spec.question == Question::Pompeii {
         let image = if job.spec.rp040 {
-            rp040?
+            RP040_IMAGE.as_str()
         } else {
-            IMAGE.as_str()
+            GARDEN_IMAGE.as_str()
         };
         content.push(json!({"type": "input_image", "image_url": image, "detail": "high"}));
     }
@@ -76,7 +72,7 @@ pub fn request_body(job: &Job, prompt: &str, rp040: Option<&str>) -> Option<Valu
     if job.spec.effort != crate::domain::Effort::Auto {
         body["reasoning"] = json!({"effort": job.spec.effort});
     }
-    Some(body)
+    body
 }
 
 #[derive(Default, Serialize, Deserialize)]

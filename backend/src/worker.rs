@@ -14,7 +14,7 @@ use gateway_plugin_sdk::{
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::{Arc, Mutex as SyncMutex, OnceLock},
+    sync::{Arc, Mutex as SyncMutex},
     time::Duration,
 };
 use tokio::{
@@ -29,7 +29,6 @@ pub struct Queue {
     consumer: Mutex<()>,
     pub wake: Notify,
     live: SyncMutex<BTreeMap<u64, Live>>,
-    pub rp040: OnceLock<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -143,10 +142,6 @@ impl Queue {
         let mut jobs = Vec::new();
         let mut renew = false;
         while let Some(job) = ledger.next_ready() {
-            if job.spec.rp040 && self.rp040.get().is_none() {
-                ledger.paused = true;
-                break;
-            }
             let needed = ROUND_LIMIT * job.spec.question.calls() as u32 + Duration::from_secs(120);
             if host.remaining_budget().is_none_or(|budget| budget < needed)
                 || (identities.len() >= 16 && !identities.contains(&job.spec.client_key_id))
@@ -157,7 +152,7 @@ impl Queue {
             identities.insert(job.spec.client_key_id.clone());
             jobs.push(job.start());
         }
-        if jobs.is_empty() && !ledger.paused {
+        if jobs.is_empty() {
             return Ok(renew);
         }
         store.commit(&ledger, version).await?;
@@ -214,8 +209,7 @@ impl Queue {
                 }
             };
             progress(0);
-            let body = exam::request_body(job, &round.prompt, self.rp040.get().map(String::as_str))
-                .ok_or_else(|| String::from("请重新导入 RP040 题图"))?;
+            let body = exam::request_body(job, &round.prompt);
             let mut sample = Sample::default();
             if job.spec.question == Question::Fingerprint {
                 sample.expected_count = round.expected_count;

@@ -42,7 +42,7 @@ function createDesk() {
   const catalogError = ref('')
   const syncError = ref('')
   const actionError = ref('')
-  const busy = ref<'control' | 'submit' | 'clear' | 'upload' | ''>('')
+  const busy = ref<'control' | 'submit' | 'clear' | ''>('')
   const loading = ref(true)
   const now = ref(Date.now())
   const showPrompts = ref(false)
@@ -62,7 +62,6 @@ function createDesk() {
   }))
   const canStart = computed(() => !!snapshot.value && !loading.value && !busy.value && !catalogBusy.value
     && !syncError.value && !catalogError.value && !!spec.value.clientKeyId && !!spec.value.model
-    && (!spec.value.rp040 || snapshot.value.rp040Ready)
     && selection.value.length > 0 && selection.value.length <= capacity.value)
 
   let catalogGeneration = 0
@@ -287,15 +286,6 @@ function createDesk() {
     void loadCatalog('accounts')
   }
 
-  async function importImage(file: File) {
-    return mutate('upload', async () => {
-      if (file.size !== 279909)
-        throw new ApiError('请选择 RP040 v3 的原始 question.png，文件大小不符')
-      await api.importImage(await file.arrayBuffer())
-      rp040.value = true
-    })
-  }
-
   function onVisibilityChange() {
     if (document.hidden)
       window.clearTimeout(timer)
@@ -318,7 +308,7 @@ function createDesk() {
       model.value = defaults.model
       question.value = defaults.question
       effort.value = defaults.effort
-      rp040.value = defaults.rp040 && !!snapshot.value?.rp040Ready
+      rp040.value = defaults.rp040
     }
     loading.value = false
     await loadCatalog()
@@ -366,7 +356,6 @@ function createDesk() {
     canStart,
     sync,
     configure,
-    importImage,
     start,
     selectKey,
     selectModel,

@@ -3,7 +3,7 @@ use crate::{
         Account, Action, Concurrency, Effort, HISTORY, Ledger, MAX_CONCURRENCY, Question, Spec,
         Status, Submission,
     },
-    exam::{Report, Sample, Verdict, request_body, rounds, rp040_data},
+    exam::{PUZZLE, RP040, Report, Sample, Verdict, request_body, rounds},
 };
 
 fn submission(nonce: &str, question: Question, ids: &[&str]) -> Submission {
@@ -292,20 +292,44 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
         let count = round.expected_count.unwrap();
         assert!((292..=332).contains(&count) && seen.insert(count));
         assert!(prompt.contains(&count.to_string()));
-        let body = request_body(&job, prompt, None).unwrap();
+        let body = request_body(&job, prompt);
         assert_eq!(body["model"], "gpt-test");
         assert_eq!(body["reasoning"]["effort"], "high");
         assert_eq!(body["store"], false);
         assert!(body.get("previous_response_id").is_none());
         assert_eq!(body["input"].as_array().unwrap().len(), 1);
+        assert_eq!(body["input"][0]["content"].as_array().unwrap().len(), 1);
     }
     job.spec.effort = Effort::Auto;
-    let body = request_body(&job, &rounds[0].prompt, None).unwrap();
+    let body = request_body(&job, &rounds[0].prompt);
     assert!(body.get("reasoning").is_none());
-    job.spec.question = Question::Pompeii;
-    job.spec.rp040 = true;
-    assert!(request_body(&job, "拼图", None).is_none());
-    assert!(rp040_data(&[0; 64]).is_none());
+}
+
+#[test]
+fn pompeii_requests_use_the_selected_built_in_image() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    for (rp040, prefix, expected) in [
+        (false, "data:image/jpeg;base64,", PUZZLE),
+        (true, "data:image/png;base64,", RP040),
+    ] {
+        let mut ledger = Ledger::default();
+        let mut request = submission("batch-aa", Question::Pompeii, &["a"]);
+        request.spec.rp040 = rp040;
+        submit(&mut ledger, request).unwrap();
+        let mut ledger: Ledger =
+            serde_json::from_value(serde_json::to_value(ledger).unwrap()).unwrap();
+        let job = ledger.next_ready().unwrap().start();
+        let body = request_body(&job, "拼图");
+        let content = body["input"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["text"], "拼图");
+        assert_eq!(content[1]["type"], "input_image");
+        assert_eq!(content[1]["detail"], "high");
+        let url = content[1]["image_url"].as_str().unwrap();
+        let image = STANDARD.decode(url.strip_prefix(prefix).unwrap()).unwrap();
+        assert!(image == expected);
+    }
 }
 
 #[test]

@@ -86,8 +86,8 @@ export function resultLabel(job: Job) {
     : statuses[job.status]
 }
 
-export function questionLabel(job: Job) {
-  return topics[job.spec.question].name + (job.spec.rp040 ? ' RP040' : '')
+export function questionLabel({ spec }: Pick<Job, 'spec'>) {
+  return topics[spec.question].name + (spec.rp040 ? ' RP040 v3' : '')
 }
 
 export function formatTime(time: number | null, full = false) {

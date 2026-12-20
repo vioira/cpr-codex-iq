@@ -3,7 +3,7 @@
 use super::{ResultBody, bad, conflict, reply};
 use crate::{
     catalog,
-    domain::{Action, Status, Submission},
+    domain::{Action, Submission},
     storage::Store,
     worker::Queue,
 };
@@ -21,9 +21,6 @@ pub(super) async fn submit(queue: &Queue, host: &HostClient, request: Submission
     initial
         .check_available(&request.account_ids)
         .map_err(conflict)?;
-    if request.spec.rp040 && queue.rp040.get().is_none() {
-        return Err(bad("请先导入有权使用的 RP040 原始题图"));
-    }
     let accounts = catalog::select(host, &request.spec, &request.account_ids).await?;
     let _guard = queue.changes.lock().await;
     let (mut ledger, version) = store.load().await?;
@@ -44,16 +41,6 @@ pub(super) async fn control(queue: &Queue, host: &HostClient, action: Action) ->
         && *revision != version.unwrap_or(0)
     {
         return Err(conflict("队列已变化，请核对当前账号后再确认停止全部"));
-    }
-    if matches!(action, Action::Resume)
-        && ledger
-            .pending
-            .iter()
-            .find(|job| job.status == Status::Queued)
-            .is_some_and(|job| job.spec.rp040)
-        && queue.rp040.get().is_none()
-    {
-        return Err(conflict("请重新导入 RP040 题图后再继续"));
     }
     let stopped = ledger.apply(action);
     store.commit(&ledger, version).await?;

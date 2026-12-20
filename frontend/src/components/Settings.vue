@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { ZButton, ZCard, ZSegmented, ZSelect } from '@codex-proxy/ui'
-import { BookOpen, ChevronUp, Upload } from '@lucide/vue'
-import { computed, useTemplateRef } from 'vue'
+import { BookOpen, ChevronUp } from '@lucide/vue'
+import { computed } from 'vue'
 import { useDesk } from '../desk'
 import { effortOptions } from '../display'
 import Prompts from './Prompts.vue'
 
 const desk = useDesk()
-const upload = useTemplateRef<HTMLInputElement>('upload')
 const keyOptions = computed(() => desk.keys.map(k => ({
   label: k.enabled
     ? k.name
@@ -24,18 +23,10 @@ const parallelOptions = computed(() => Array.from({ length: desk.snapshot?.maxCo
   value: String(index + 1),
 })))
 const disabled = computed(() => !!desk.busy || desk.catalogBusy)
-const puzzleOptions = computed(() => [
+const puzzleOptions = [
   { label: '花园壁画', value: 'garden' },
   { label: 'RP040 v3', value: 'rp040' },
-])
-async function onFile() {
-  const file = upload.value?.files?.item(0)
-  if (!file)
-    return
-  await desk.importImage(file)
-  if (upload.value)
-    upload.value.value = ''
-}
+]
 </script>
 
 <template>
@@ -83,16 +74,7 @@ async function onFile() {
         :options="puzzleOptions" aria-labelledby="variant-label"
         :disabled="!!desk.busy" @update:model-value="desk.rp040 = $event === 'rp040'"
       />
-      <template v-if="desk.rp040 && !desk.snapshot?.rp040Ready">
-        <input ref="upload" type="file" accept=".png,image/png" hidden aria-label="选择 RP040 题图" @change="onFile">
-        <ZButton :icon="Upload" :loading="desk.busy === 'upload'" @click="upload?.click()">
-          导入 question.png
-        </ZButton>
-        <p class="basis-full text-z-sm text-z-text-secondary">
-          仅使用你有权交给所选上游处理的 RP040 v3 题图。题图只存于插件进程内存，重启后需重新导入
-        </p>
-      </template>
-      <span v-else class="text-z-sm text-z-text-secondary">{{ desk.rp040 ? '题图已校验 · ' : '' }}该题需要支持图像输入的模型</span>
+      <span class="text-z-sm text-z-text-secondary">题图已内置，需选择支持图片输入的模型</span>
     </div>
     <Prompts v-if="desk.showPrompts" :question="desk.question" :rp040="desk.spec.rp040" />
   </ZCard>
