@@ -2,7 +2,7 @@
 
 mod scoring;
 
-use crate::domain::{Job, Question, Tokens};
+use crate::domain::{Effort, Job, Question, Tokens};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -69,8 +69,14 @@ pub fn request_body(job: &Job, prompt: &str) -> Value {
         "store": false,
         "tools": []
     });
-    if job.spec.effort != crate::domain::Effort::Auto {
-        body["reasoning"] = json!({"effort": job.spec.effort});
+    match job.spec.effort {
+        Effort::Auto => {}
+        // Responses 的持续推理与固定 effort 互斥，24h 是上游支持的唯一期限。
+        Effort::Persistent => {
+            body["reasoning"] = json!({"experimental": {"persistent": {"deadline": "24h"}}});
+            body["tools"] = json!([{"type": "clock"}]);
+        }
+        effort => body["reasoning"] = json!({"effort": effort}),
     }
     body
 }

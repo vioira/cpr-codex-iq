@@ -153,6 +153,41 @@ fn out_of_order_completion_refills_only_available_slots() {
 }
 
 #[test]
+fn lowering_concurrency_from_three_to_one_keeps_running_jobs_and_queues_the_rest() {
+    let mut queue = Ledger::default();
+    submit(
+        &mut queue,
+        submission("batch-aa", Question::Candy, &["a", "b", "c", "d", "e"]),
+    )
+    .unwrap();
+    queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::try_from(3).unwrap(),
+    });
+    let a = queue.next_ready().unwrap().start();
+    let b = queue.next_ready().unwrap().start();
+    let c = queue.next_ready().unwrap().start();
+    assert!(queue.next_ready().is_none());
+
+    let stopped = queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::default(),
+    });
+    assert!(stopped.is_empty());
+    for original in [b, a, c] {
+        assert!(queue.next_ready().is_none());
+        let job = queue.take_active(original.id).unwrap();
+        assert_eq!(job.status, Status::Running);
+        assert_eq!(job.started_at, original.started_at);
+    }
+    for expected in ["d", "e"] {
+        let job = queue.next_ready().unwrap().start();
+        assert_eq!(job.account.id, expected);
+        assert!(queue.next_ready().is_none());
+        queue.take_active(job.id).unwrap();
+    }
+    assert!(queue.pending.is_empty());
+}
+
+#[test]
 fn cancelling_and_restarting_preserves_every_active_account() {
     let mut queue = Ledger::default();
     let batch = submit(
@@ -294,7 +329,8 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
         assert!(prompt.contains(&count.to_string()));
         let body = request_body(&job, prompt);
         assert_eq!(body["model"], "gpt-test");
-        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["reasoning"], serde_json::json!({"effort": "high"}));
+        assert_eq!(body["tools"], serde_json::json!([]));
         assert_eq!(body["store"], false);
         assert!(body.get("previous_response_id").is_none());
         assert_eq!(body["input"].as_array().unwrap().len(), 1);
@@ -303,6 +339,30 @@ fn isolated_sample_requests_preserve_selection_without_saved_context() {
     job.spec.effort = Effort::Auto;
     let body = request_body(&job, &rounds[0].prompt);
     assert!(body.get("reasoning").is_none());
+    assert_eq!(body["tools"], serde_json::json!([]));
+}
+
+#[test]
+fn persistent_selection_survives_reload_and_uses_the_hosted_clock_without_effort() {
+    use serde_json::{from_value, json, to_value};
+    let mut ledger = Ledger::default();
+    let mut request = submission("batch-aa", Question::Candy, &["a"]);
+    request.spec.model = "gpt-6.3-astra".into();
+    request.spec.effort = Effort::Persistent;
+    submit(&mut ledger, request).unwrap();
+    let saved = to_value(&ledger).unwrap();
+    assert_eq!(saved["preferences"]["effort"], "persistent");
+    let mut restored: Ledger = from_value(saved).unwrap();
+    let job = restored.next_ready().unwrap().start();
+    let body = request_body(&job, "测试");
+    assert_eq!(body["model"], "gpt-6.3-astra");
+    assert_eq!(
+        body["reasoning"],
+        json!({"experimental": {"persistent": {"deadline": "24h"}}})
+    );
+    assert_eq!(body["tools"], json!([{"type": "clock"}]));
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["store"], false);
 }
 
 #[test]
@@ -359,6 +419,7 @@ fn full_queue_and_history_fit_the_host_state_limit() {
         let mut req = submission(&format!("{i:064}"), Question::Fingerprint, &[&id]);
         req.spec.client_key_id = "k".repeat(160);
         req.spec.model = "m".repeat(160);
+        req.spec.effort = Effort::Persistent;
         req.validate().unwrap();
         queue
             .enqueue(

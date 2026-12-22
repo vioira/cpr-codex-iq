@@ -48,7 +48,7 @@ const puzzleOptions = [
           :disabled="disabled || !models.length" @update:model-value="desk.selectModel"
         />
       </div>
-      <div class="control">
+      <div class="control effort">
         <span id="effort-label">推理强度</span>
         <ZSelect v-model="desk.effort" :options="effortOptions" aria-labelledby="effort-label" :disabled="!!desk.busy" />
       </div>
@@ -67,14 +67,19 @@ const puzzleOptions = [
         {{ desk.showPrompts ? '收起题目' : '查看题目' }}
       </ZButton>
     </div>
-    <div v-if="desk.question === 'pompeii'" class="flex flex-wrap items-center gap-3">
-      <span id="variant-label" class="font-emphasis">题图</span>
-      <ZSelect
-        class="w-38" :model-value="desk.rp040 ? 'rp040' : 'garden'"
-        :options="puzzleOptions" aria-labelledby="variant-label"
-        :disabled="!!desk.busy" @update:model-value="desk.rp040 = $event === 'rp040'"
-      />
-      <span class="text-z-sm text-z-text-secondary">题图已内置，需选择支持图片输入的模型</span>
+    <div v-if="desk.question === 'pompeii' || desk.effort === 'persistent'" class="flex flex-wrap items-center gap-3">
+      <template v-if="desk.question === 'pompeii'">
+        <span id="variant-label" class="font-emphasis">题图</span>
+        <ZSelect
+          class="w-38" :model-value="desk.rp040 ? 'rp040' : 'garden'"
+          :options="puzzleOptions" aria-labelledby="variant-label"
+          :disabled="!!desk.busy" @update:model-value="desk.rp040 = $event === 'rp040'"
+        />
+        <span class="text-z-sm text-z-text-secondary">题图已内置，需选择支持图片输入的模型。</span>
+      </template>
+      <p v-if="desk.effort === 'persistent'" class="text-z-sm text-z-text-secondary" role="status">
+        持续推理需模型和上游支持，可能消耗更多额度。单轮测试仍限 15 分钟。
+      </p>
     </div>
     <Prompts v-if="desk.showPrompts" :question="desk.question" :rp040="desk.spec.rp040" />
   </ZCard>
@@ -83,7 +88,7 @@ const puzzleOptions = [
 <style scoped>
 .settings {
   display: grid;
-  grid-template-columns: 1fr 1.18fr 0.94fr minmax(11rem, 0.9fr) auto;
+  grid-template-columns: 1fr 1.18fr minmax(12.5rem, 0.94fr) minmax(11rem, 0.9fr) auto;
   gap: 16px;
   align-items: end;
 }
@@ -128,6 +133,9 @@ const puzzleOptions = [
   }
   .control > span {
     text-align: right;
+  }
+  .effort :deep(.truncate) {
+    white-space: normal;
   }
   .control :deep([role='radio']) {
     padding-inline: 0.25rem;

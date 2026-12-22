@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 
-const models = ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.3-codex']
+const models = ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.3-codex', 'gpt-6.3-astra']
 const samples = JSON.parse(readFileSync(new URL('./dubias-sample.json', import.meta.url), 'utf8'))
 let running = 0
 const log = []
@@ -52,6 +52,8 @@ const server = createServer(async (req, res) => {
   const [question, text, round] = answer(JSON.stringify(params.input), name, image)
   const entry = {
     name, question, round, model: params.model, effort: params.reasoning?.effort,
+    persistentDeadline: params.reasoning?.experimental?.persistent?.deadline,
+    toolTypes: params.tools?.map(tool => tool.type),
     imageSha256: image && createHash('sha256').update(image.split(',')[1], 'base64').digest('hex'),
     running: ++running, start: Date.now(),
   }
@@ -75,8 +77,26 @@ const server = createServer(async (req, res) => {
   const response = {id,object:'response',created_at:Math.floor(Date.now()/1000),model:params.model,status:'in_progress',output:[],error:null}
   send('response.created',{response})
   send('response.in_progress',{response})
-  send('response.output_item.added',{output_index:0,item:msg})
-  const ref = {item_id:msg.id,output_index:0,content_index:0}
+  if (entry.persistentDeadline) {
+    // 托管时钟在同一个响应中返回结果，随后模型继续作答。
+    const now = new Date(entry.start).toISOString()
+    const deadline = new Date(entry.start + 24 * 60 * 60 * 1000).toISOString()
+    const items = [
+      {type:'reasoning_deadline', id:'rd_1', deadline, reason:'activated'},
+      {type:'current_time_reminder', id:'ctr_1', current_time:now},
+      {type:'clock_call', id:'cc_1', call_id:'call_1'},
+      {type:'clock_call_output', id:'cco_1', call_id:'call_1', output:now},
+    ]
+    for (const item of items) {
+      const output_index = response.output.length
+      send('response.output_item.added',{output_index,item})
+      send('response.output_item.done',{output_index,item})
+      response.output.push(item)
+    }
+  }
+  const output_index = response.output.length
+  send('response.output_item.added',{output_index,item:msg})
+  const ref = {item_id:msg.id,output_index,content_index:0}
   const part = {type:'output_text',text:'',annotations:[]}
   send('response.content_part.added',{...ref,part})
   const size = round === 3 && current.third === 'long' ? 512 : Math.ceil(text.length/4)
@@ -92,8 +112,8 @@ const server = createServer(async (req, res) => {
   msg.status = 'completed'
   send('response.output_text.done',{...ref,text})
   send('response.content_part.done',{...ref,part})
-  send('response.output_item.done',{output_index:0,item:msg})
-  response.output = [msg]
+  send('response.output_item.done',{output_index,item:msg})
+  response.output.push(msg)
   response.status = 'completed'
   if (!current.noUsage) response.usage = {input_tokens:194,output_tokens:486,total_tokens:680,output_tokens_details:{reasoning_tokens:175},input_tokens_details:{cached_tokens:0}}
   send('response.completed',{response})

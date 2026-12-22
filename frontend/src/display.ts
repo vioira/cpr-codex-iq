@@ -49,6 +49,7 @@ export const efforts: Record<Effort, string> = {
   xhigh: '超高',
   max: '最大',
   ultra: '极致',
+  persistent: '持续推理',
 }
 
 export const effortOptions = Object.entries(efforts).map(([value, label]) => ({

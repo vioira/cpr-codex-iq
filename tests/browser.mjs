@@ -33,8 +33,12 @@ const previous = report.getByRole('button', { name: '上一条结果' })
 const next = report.getByRole('button', { name: '下一条结果' })
 const version = ui.getByText('v' + manifest.version, { exact: true })
 const variant = ui.getByRole('combobox', { name: '题图' })
+const effort = ui.getByRole('combobox', { name: '推理强度' })
 const concurrency = ui.getByRole('radiogroup', { name: '队列并行数' })
 const parallelism = value => concurrency.getByRole('radio', { name: String(value), exact: true })
+const startInView = () => button('开始测试').evaluate(el =>
+  el.getBoundingClientRect().bottom <= el.closest('#app').getBoundingClientRect().bottom,
+)
 const closeReport = async () => {
   await report.getByRole('button', { name: '关闭', exact: true }).click()
   await report.waitFor({ state: 'hidden' })
@@ -98,7 +102,7 @@ try {
   await topic('糖果题').click()
   await ui.locator('[aria-labelledby="model-label"][role=combobox]').click()
   await ui.getByRole('option', { name: 'gpt-5.5', exact: true }).click()
-  await ui.locator('[aria-labelledby="effort-label"][role=combobox]').click()
+  await effort.click()
   await ui.getByRole('option', { name: '高 · high', exact: true }).click()
   stage = '账号筛选、反向 Shift 连选和批量确认'
   await row('青岚').click()
@@ -447,14 +451,10 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' })
   await row('竹影').waitFor()
   await fit()
-  assert.ok(await button('开始测试').evaluate(el =>
-    el.getBoundingClientRect().bottom <= el.closest('#app').getBoundingClientRect().bottom,
-  ), '720p 窗口下开始按钮应在首屏内')
+  assert.ok(await startInView(), '720p 窗口下开始按钮应在首屏内')
   await topic('庞贝').click()
   await ui.locator('#variant-label').waitFor()
-  assert.ok(await button('开始测试').evaluate(el =>
-    el.getBoundingClientRect().bottom <= el.closest('#app').getBoundingClientRect().bottom,
-  ), '720p 窗口下增加题图设置后仍能直接操作')
+  assert.ok(await startInView(), '720p 窗口下增加题图设置后仍能直接操作')
   console.log('✓ 第二页记录定位、切换结果与展开题面时弹框不移位、720p 首屏布局')
 
   stage = '内置 RP040 v3 预览、直接测试与配置复用'
@@ -495,8 +495,35 @@ try {
   await report.waitFor({ state: 'hidden' })
   await row('云端').locator('input:checked').waitFor({ state: 'attached' })
   assert.match(await variant.innerText(), /RP040 v3/)
-  assert.deepEqual(errors, [])
   console.log('✓ 插件版本、内置 RP040 v3 题图切换和缩放、刷新恢复与复用配置')
+
+  stage = '持续推理的上游请求和配置恢复'
+  await mock({ reset: true })
+  await topic('糖果题').click()
+  await ui.getByRole('combobox', { name: '模型', exact: true }).click()
+  await ui.getByRole('option', { name: 'gpt-6.3-astra', exact: true }).click()
+  await effort.click()
+  await ui.getByRole('option', { name: '持续推理 · persistent', exact: true }).click()
+  await ui.getByText(/单轮测试仍限 15 分钟/).waitFor()
+  await button('开始测试').click()
+  await latest.getByRole('button').filter({ hasText: 'gpt-6.3-astra' }).click()
+  await report.getByText('持续推理', { exact: true }).waitFor()
+  await report.getByText(/参考答案 21 颗/).waitFor()
+  const { log: persistent } = await mock()
+  assert.equal(persistent.length, 1)
+  assert.equal(persistent[0].effort, undefined)
+  assert.equal(persistent[0].persistentDeadline, '24h')
+  assert.deepEqual(persistent[0].toolTypes, ['clock'])
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await row('云端').waitFor()
+  assert.match(await effort.innerText(), /持续推理 · persistent/)
+  await topic('庞贝').click()
+  await variant.waitFor()
+  assert.ok(await startInView(), '720p 窗口下同时显示题图和持续推理提示时应能直接开始测试')
+  await fit()
+  assert.deepEqual(errors, [])
+  console.log('✓ 持续推理经宿主发送 24h 期限和 clock 工具，无固定强度，刷新后保留选择')
 }
 catch (error) {
   console.error(`::error::浏览器验收失败 · ${stage} · ${error.name}`)

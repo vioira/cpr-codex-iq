@@ -67,6 +67,7 @@ pub enum Effort {
     Xhigh,
     Max,
     Ultra,
+    Persistent,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

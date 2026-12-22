@@ -1,6 +1,6 @@
 export type Question = 'candy' | 'fingerprint' | 'pelican' | 'pompeii'
 export type PuzzleKind = 'puzzle' | 'solution' | 'rp040'
-export type Effort = 'auto' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
+export type Effort = 'auto' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent'
 export type Status = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type Action
   = | { action: 'pause' | 'resume' }
