@@ -504,7 +504,7 @@ try {
   await ui.getByRole('option', { name: 'gpt-6.3-astra', exact: true }).click()
   await effort.click()
   await ui.getByRole('option', { name: '持续推理 · persistent', exact: true }).click()
-  await ui.getByText(/单轮测试仍限 15 分钟/).waitFor()
+  await ui.getByText(/单轮测试仍限 30 分钟/).waitFor()
   await button('开始测试').click()
   await latest.getByRole('button').filter({ hasText: 'gpt-6.3-astra' }).click()
   await report.getByText('持续推理', { exact: true }).waitFor()

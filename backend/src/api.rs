@@ -177,6 +177,7 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
                 "paused": ledger.paused,
                 "concurrency": ledger.concurrency,
                 "maxConcurrency": domain::MAX_CONCURRENCY,
+                "roundLimitMinutes": gateway::ROUND_LIMIT_MINUTES,
                 "pending": ledger.pending,
                 "history": ledger.history,
                 "preferences": ledger.preferences,

@@ -78,7 +78,8 @@ const puzzleOptions = [
         <span class="text-z-sm text-z-text-secondary">题图已内置，需选择支持图片输入的模型。</span>
       </template>
       <p v-if="desk.effort === 'persistent'" class="text-z-sm text-z-text-secondary" role="status">
-        持续推理需模型和上游支持，可能消耗更多额度。单轮测试仍限 15 分钟。
+        持续推理需模型和上游支持，可能消耗更多额度。
+        <span v-if="desk.snapshot?.roundLimitMinutes" class="inline-block">单轮测试仍限 {{ desk.snapshot.roundLimitMinutes }} 分钟。</span>
       </p>
     </div>
     <Prompts v-if="desk.showPrompts" :question="desk.question" :rp040="desk.spec.rp040" />

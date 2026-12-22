@@ -18,6 +18,7 @@ const invalid = await api.http('submit', api.batch('candy', [0, 0]))
 assert.equal(invalid.status, 400)
 assert.equal(state.concurrency, 1)
 assert.equal(state.maxConcurrency, 5)
+assert.equal(state.roundLimitMinutes, 30)
 for (const concurrency of [0, -1, 6, 1.5, '3', null])
   assert.equal((await api.http('control', { action: 'setConcurrency', concurrency })).status, 400)
 assert.equal((await api.http('submit', {

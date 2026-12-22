@@ -75,6 +75,7 @@ export interface Snapshot {
   paused: boolean
   concurrency: number
   maxConcurrency: number
+  roundLimitMinutes: number
   pending: Job[]
   history: Job[]
   preferences: Spec | null

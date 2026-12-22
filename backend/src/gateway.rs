@@ -23,7 +23,8 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
-pub const ROUND_LIMIT: Duration = Duration::from_secs(15 * 60);
+pub const ROUND_LIMIT_MINUTES: u64 = 30;
+pub const ROUND_LIMIT: Duration = Duration::from_secs(ROUND_LIMIT_MINUTES * 60);
 
 pub fn invalid() -> PluginFault {
     PluginFault::new(ErrorCode::Fault, "宿主返回的数据格式异常")
@@ -160,7 +161,9 @@ pub async fn execute(
     let result = tokio::select! {
         biased;
         _ = stop.wait_for(|cancel| *cancel) => Err("已取消".to_owned()),
-        result = timeout_at(deadline, read) => result.unwrap_or_else(|_| Err("单轮测试超过 15 分钟".to_owned())),
+        result = timeout_at(deadline, read) => {
+            result.unwrap_or_else(|_| Err(format!("单轮测试超过 {ROUND_LIMIT_MINUTES} 分钟")))
+        }
     };
     if !ended {
         let close = call::<_, Value>(
