@@ -15,14 +15,14 @@
 
 | 安装方式 | 操作 |
 | --- | --- |
-| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.5` 固定此版本。查询后选择对应平台的包。 |
+| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.6` 固定此版本。查询后选择对应平台的包。 |
 | **URL** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)的下载表中复制安装包链接，粘贴到「下载 URL」，选择「无需认证」。 |
 | **上传包** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)下载对应的 `.tar.gz` 并原样上传，无需解压。不要选择 GitHub 自动生成的 Source code 源码包。 |
 
-例如，Linux x86_64 的 `v0.1.5` 固定下载地址为
+例如，Linux x86_64 的 `v0.1.6` 固定下载地址为
 
 ```text
-https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.5/cpr.codex-iq-0.1.5-x86_64-unknown-linux-gnu.tar.gz
+https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.6/cpr.codex-iq-0.1.6-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 按 **CPR 服务端** 的系统和架构匹配文件名后缀。Docker 部署以容器为准，通常选 Linux。
@@ -37,7 +37,7 @@ https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.5/cpr.codex-iq-0.1
 
 适用于 CPR `>=3.67.0, <4.0.0`，使用协议 7 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
 
-已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.5`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
+已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.6`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
 
 ## 使用
 
