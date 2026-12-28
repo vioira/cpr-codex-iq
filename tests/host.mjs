@@ -120,6 +120,13 @@ export async function connect(archive, source = 'upload') {
     const extensions = await call('/api/admin/plugins/extensions')
     return extensions.find(e => e.pages.some(p => p.id === 'codex-iq'))?.target
   })
+  const instances = await call('/api/admin/plugins/instances')
+  const instance = instances.find(item => item.id === target.instanceId)
+  assert.ok(instance)
+  assert.equal(instance.loadError, null)
+  assert.equal(instance.compatibilityWarning, null)
+  assert.equal(instance.runtime.status, 'running')
+  assert.equal(instance.runtime.actualArtifactSha256, target.artifactSha256)
   const path = '/api/admin/plugins/extensions/' +
     [target.instanceId, target.artifactSha256, target.revision].join('/') + '/api/api/'
   const api = (name, data) => call(path + name, data)

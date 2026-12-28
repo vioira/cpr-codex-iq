@@ -33,10 +33,10 @@ echo "::add-mask::$IQ_TEST_ADMIN"
 echo "::add-mask::$POSTGRES_PASSWORD"
 echo "::add-mask::$redis_password"
 
-file=codex-proxy-rs_3.67.0_linux_amd64.tar.gz
+file=codex-proxy-rs_3.70.0_linux_amd64.tar.gz
 curl --fail --location --retry 3 --max-time 120 \
-  "https://github.com/zyycn/codex-proxy-rs/releases/download/v3.67.0/$file" -o "$work/$file"
-echo "e375e30e64f78810dc461c55ef159a20facafe4f03e52650a6424126ef4d69bf  $work/$file" | sha256sum -c -
+  "https://github.com/zyycn/codex-proxy-rs/releases/download/v3.70.0/$file" -o "$work/$file"
+echo "16da651e13a28887de851351b7b4166ea073963da00a9097a2d432e39ba70171  $work/$file" | sha256sum -c -
 tar -xzf "$work/$file" -C "$work"
 
 postgres_id="$(docker run --detach --publish 127.0.0.1:25482:5432 \

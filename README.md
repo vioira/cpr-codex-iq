@@ -11,18 +11,27 @@
 
 ## 下载和安装
 
+请先按 **CPR 服务端版本** 选包。宿主和插件须使用相同的 RPC 协议。
+
+| CPR 版本 | 插件版本 | RPC 协议 |
+| --- | --- | --- |
+| [3.70.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0) | [v0.1.8](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.1.8) | 9 |
+| 3.67.0 至 3.69.0 | [v0.1.7](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.1.7) | 7 |
+
+**升级 CPR 后出现 `package_unloadable`** 时，请保留原配置。安装对应平台的新版包，再到 **插件详情 → 版本列表** 选择 `0.1.8` 并确认切换。若原实例已停用，切换后重新启用。切勿卸载插件或删除配置，这些操作会删除私有数据。详见[宿主的版本切换说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/docs/plugins.md#版本与设置)。
+
 打开 CPR 管理台的 **插件管理 → 安装插件**。三种方式任选其一，无需登录 GitHub。
 
 | 安装方式 | 操作 |
 | --- | --- |
-| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.7` 固定此版本。查询后选择对应平台的包。 |
+| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.8` 固定此版本。查询后选择对应平台的包。 |
 | **URL** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)的下载表中复制安装包链接，粘贴到「下载 URL」，选择「无需认证」。 |
 | **上传包** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)下载对应的 `.tar.gz` 并原样上传，无需解压。不要选择 GitHub 自动生成的 Source code 源码包。 |
 
-例如，Linux x86_64 的 `v0.1.7` 固定下载地址为
+例如，Linux x86_64 的 `v0.1.8` 固定下载地址为
 
 ```text
-https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.7/cpr.codex-iq-0.1.7-x86_64-unknown-linux-gnu.tar.gz
+https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.8/cpr.codex-iq-0.1.8-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 按 **CPR 服务端** 的系统和架构匹配文件名后缀。Docker 部署以容器为准，通常选 Linux。
@@ -35,9 +44,9 @@ https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.7/cpr.codex-iq-0.1
 
 点击「下一步」，核对插件 ID `cpr.codex-iq`、版本、平台和 SHA-256。同一 Release 的 `checksums.txt` 中，文件名左侧的 64 位十六进制摘要可填入「校验摘要」。插件以宿主身份运行（`trustedProcess`），只在信任来源后确认安装。
 
-适用于 CPR `>=3.67.0, <4.0.0`，使用协议 7 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
+v0.1.8 要求 CPR `>=3.70.0, <4.0.0` 且支持 RPC 9 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
 
-已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.7`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
+已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.8`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
 
 ## 使用
 
@@ -78,14 +87,14 @@ RP040 v3 题图的壁画碎片来自 [RePAIR 数据集](https://zenodo.org/recor
 
 ## 构建和数据
 
-首页大标题由 CPR 管理台绘制。标准管理台使用标题下方的仓库链接。自行构建 CPR v3.67.0 时，可在宿主源码根目录用 `git apply` 应用[标题链接补丁](scripts/cpr-title-link.patch)，再构建并部署宿主前端。此时点击大标题即可打开仓库确认框，插件会自动隐藏下方的重复链接。
+首页大标题由 CPR 管理台绘制。标准管理台使用标题下方的仓库链接。自行构建 CPR v3.70.0 时，可在宿主源码根目录用 `git apply` 应用[标题链接补丁](scripts/cpr-title-link.patch)，再构建并部署宿主前端。此时点击大标题即可打开仓库确认框，插件会自动隐藏下方的重复链接。
 
 发布稳定版时，同步更新 `plugin.json`、`backend/Cargo.toml`、前端和测试包的版本及锁文件，提交后推送对应的 `vX.Y.Z` 标签。可在 `docs/releases/vX.Y.Z.md` 中编写更新说明，发布时会自动添加到下载表之前。普通分支构建、PR 和手动运行仅做构建与验收。标签构建通过后自动发布六个独立安装包及 `checksums.txt`，再用两个全新的 Linux x64 宿主分别从 URL 和 GitHub 安装并运行集成测试。
 
-[GitHub Actions](.github/workflows/build.yml) 负责构建管理页和六种原生二进制，运行测试并生成安装包。宿主仓库固定在 [v3.67.0](https://github.com/zyycn/codex-proxy-rs/tree/v3.67.0)。使用[官方打包工具](https://github.com/zyycn/codex-proxy-rs/blob/v3.67.0/backend/apps/plugin-cli/README.md)，构建时用[小补丁](scripts/plugin-cli-platforms.patch) 补齐 Intel Mac 和 Windows 两个架构的目标映射。校验步骤逐个检查 ELF、Mach-O 或 PE 文件头、协议版本、入口、清单和文件摘要。
+[GitHub Actions](.github/workflows/build.yml) 负责构建管理页和六种原生二进制，运行测试并生成安装包。SDK 和打包工具共用 `backend/Cargo.toml` 中固定的宿主提交，对应 [v3.70.0](https://github.com/zyycn/codex-proxy-rs/tree/v3.70.0)。使用[官方打包工具](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/backend/apps/plugin-cli/README.md)，构建时用[小补丁](scripts/plugin-cli-platforms.patch) 补齐 Intel Mac 和 Windows 两个架构的目标映射。校验步骤逐个检查 ELF、Mach-O 或 PE 文件头、协议版本、入口、清单和文件摘要。
 
 打包后，同一次工作流会启动临时 PostgreSQL、Redis 和校验过 SHA-256 的官方 Linux x64 宿主。测试使用六个虚拟账号与回环地址上的模拟 Responses 服务，对安装、账号固定、队列操作和 Chrome 中的真实管理页进行验收。可在同一次运行的 **ui-screenshots** 中查看不同主题和屏幕尺寸的截图。测试数据只用于验证功能，不能用于比较模型能力。
 
-后端通过[官方 SDK](https://github.com/zyycn/codex-proxy-rs/tree/v3.67.0/backend/crates/gateway-plugin/sdk) 调用宿主模型和状态接口。账号与密钥均以宿主 ID 选择，插件不读取明文凭据。队列与报告包含账号名称、模型输出和请求标识，保存在宿主的插件状态中。只有受信任的管理员应能访问测评页。无需向第三方指纹服务上传数据。
+后端通过[官方 SDK](https://github.com/zyycn/codex-proxy-rs/tree/v3.70.0/backend/crates/gateway-plugin/sdk) 调用宿主模型和状态接口。账号与密钥均以宿主 ID 选择，插件不读取明文凭据。队列与报告包含账号名称、模型输出和请求标识，保存在宿主的插件状态中。只有受信任的管理员应能访问测评页。无需向第三方指纹服务上传数据。
 
 依赖和素材来源见 [NOTICE](NOTICE)。插件主体采用 [Apache-2.0](LICENSE)，Dubias 代码与参考库采用 [MIT](assets/Dubias-LICENSE)，固定版本与数据来源见[离线评分说明](backend/vendor/dubias/README.md)。

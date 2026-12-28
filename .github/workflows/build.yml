@@ -18,7 +18,6 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
   RUST_MIN_STACK: '16777216'
-  CPR_REV: 886aff35b546ec9e4a405ce9611882ebeb0b2c40
 
 jobs:
   page:
@@ -120,10 +119,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read the packaging tool revision from the plugin SDK dependency
+        id: sdk
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import re, tomllib
+          with open("backend/Cargo.toml", "rb") as manifest:
+              rev = tomllib.load(manifest)["dependencies"]["gateway-plugin-sdk"]["rev"]
+          if not re.fullmatch("[0-9a-f]{40}", rev):
+              raise ValueError("Pin the SDK to a full commit SHA")
+          print(f"rev={rev}")
+          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: zyycn/codex-proxy-rs
-          ref: ${{ env.CPR_REV }}
+          ref: ${{ steps.sdk.outputs.rev }}
           path: .tools/cpr
           persist-credentials: false
       - name: Add the three missing target mappings and build cpr-plugin

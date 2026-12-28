@@ -35,7 +35,11 @@ fn submit(ledger: &mut Ledger, request: Submission) -> Result<u64, &'static str>
 
 #[test]
 fn official_manifest_can_register_both_capabilities() {
-    assert!(crate::manifest().is_ok());
+    let manifest = crate::manifest().unwrap();
+    assert_eq!(gateway_plugin_sdk::PROTOCOL_VERSION, 9);
+    let hosts = manifest.engines.codex_proxy_rs;
+    assert!(hosts.matches(&"3.70.0".parse().unwrap()));
+    assert!(!hosts.matches(&"3.69.0".parse().unwrap()));
     assert!(crate::plugin().is_ok());
 }
 

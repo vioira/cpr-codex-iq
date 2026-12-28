@@ -95,7 +95,7 @@ index 7a7e33b..dec218c 100644
  <template>
    <div class="flex min-w-0 w-full flex-col gap-5">
 +    <DefineRefresh>
-+      <ZIconButton :aria-label="t('plugins.refreshPage')" variant="solid" :loading="loading" @click="refreshDirectory">
++      <ZIconButton :aria-label="t('plugins.refreshPage')" :loading="loading" @click="refreshDirectory">
 +        <template #loading>
 +          <RefreshCw class="size-4 animate-spin motion-reduce:animate-none" />
 +        </template>
@@ -127,7 +127,7 @@ index 7a7e33b..dec218c 100644
        :description="page?.description || (view ? t('plugins.page.configurationDescription', { name: view.name }) : t('plugins.page.description'))"
      >
        <template #actions>
--        <ZIconButton :aria-label="t('plugins.refreshPage')" variant="solid" :loading="loading" @click="refreshDirectory">
+-        <ZIconButton :aria-label="t('plugins.refreshPage')" :loading="loading" @click="refreshDirectory">
 -          <template #loading>
 -            <RefreshCw class="size-4 animate-spin motion-reduce:animate-none" />
 -          </template>

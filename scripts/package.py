@@ -77,7 +77,7 @@ def verify(archive, target, author):
             require(manifest[field] == author[field], f"包内 {field} 与 plugin.json 不一致")
         package = manifest["package"]
         require(package["target"] == {"os": system, "architecture": arch}, "平台映射错误")
-        require(package["protocolVersion"] == 7, "不匹配的插件协议")
+        require(package["protocolVersion"] == 9, "不匹配的插件协议")
         main = manifest["main"]
         require(main == "bin/cpr-codex-iq" + (".exe" if system == "windows" else ""), "入口路径错误")
         require(tar.getmember(main).mode & 0o111, "缺少执行权限")
