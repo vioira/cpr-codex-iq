@@ -93,6 +93,8 @@ RP040 v3 题图的壁画碎片来自 [RePAIR 数据集](https://zenodo.org/recor
 
 [GitHub Actions](.github/workflows/build.yml) 负责构建管理页和六种原生二进制，运行测试并生成安装包。SDK 和打包工具共用 `backend/Cargo.toml` 中固定的宿主提交，对应 [v3.70.0](https://github.com/zyycn/codex-proxy-rs/tree/v3.70.0)。使用[官方打包工具](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/backend/apps/plugin-cli/README.md)，构建时用[小补丁](scripts/plugin-cli-platforms.patch) 补齐 Intel Mac 和 Windows 两个架构的目标映射。校验步骤逐个检查 ELF、Mach-O 或 PE 文件头、协议版本、入口、清单和文件摘要。
 
+为避免等待 Apple 芯片运行器阻塞发布，常规构建在 Intel Mac 上交叉编译 macOS ARM64 插件和测试程序。其余五个平台运行各自的原生测试。需要在 Apple 芯片上运行测试时，手动触发 **Build plugin** 并勾选 `native_macos_arm64`。
+
 打包后，同一次工作流会启动临时 PostgreSQL、Redis 和校验过 SHA-256 的官方 Linux x64 宿主。测试使用六个虚拟账号与回环地址上的模拟 Responses 服务，对安装、账号固定、队列操作和 Chrome 中的真实管理页进行验收。可在同一次运行的 **ui-screenshots** 中查看不同主题和屏幕尺寸的截图。测试数据只用于验证功能，不能用于比较模型能力。
 
 后端通过[官方 SDK](https://github.com/zyycn/codex-proxy-rs/tree/v3.70.0/backend/crates/gateway-plugin/sdk) 调用宿主模型和状态接口。账号与密钥均以宿主 ID 选择，插件不读取明文凭据。队列与报告包含账号名称、模型输出和请求标识，保存在宿主的插件状态中。只有受信任的管理员应能访问测评页。无需向第三方指纹服务上传数据。
