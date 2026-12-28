@@ -26,6 +26,15 @@ assert.equal((await api.http('submit', {
   accountIds: ['unknown'],
 })).status, 409)
 
+// 第一次执行冻结密钥权限时，另一个账号受限。后续恢复后应能沿用同一密钥。
+const checkAccount = async () => {
+  const { accounts } = await api('accounts', { clientKeyId: api.clientKeyId, model: 'gpt-5.4' })
+  return accounts.find(a => a.id === api.ids[3])
+}
+await api.setBlockedModels(3, ['gpt-5.4'])
+await eventually('账号模型限制生效', async () => (await checkAccount()).modelRestricted)
+await conflict(api.batch('fingerprint', [3]))
+
 await configure({ delay: 40, hold: ['test-2'], wrong: 'test-2' })
 const request = api.batch('candy', [2, 0, 1], 'high')
 const accepted = await Promise.all([submit(request), submit(request)])
@@ -54,6 +63,8 @@ assert.equal(done.history[0].summary, '正确 · 21 颗')
 assert.equal((await submit(request)).duplicate, true)
 console.log('✓ 账号顺序、模型、强度、幂等提交、跨题互斥与暂停')
 
+await api.setBlockedModels(3, [])
+await eventually('账号模型授权恢复', async () => (await checkAccount()).allowed)
 await configure({ delay: 60 })
 await submit(api.batch('fingerprint', [3, 4]))
 await submit(api.batch('pelican', [0]))
@@ -61,6 +72,8 @@ await submit(api.batch('pompeii', [1]))
 const mixed = await api.idle()
 const log = (await mock()).log
 assert.deepEqual(log.map(i => i.name), ['test-3', 'test-3', 'test-3', 'test-4', 'test-4', 'test-4', 'test-0', 'test-1'])
+assert.equal(mixed.history[3].status, 'completed')
+console.log('✓ 同一密钥恢复模型授权后按原顺序执行，旧权限不阻塞新任务或触发重发')
 assert.ok(log.every(i => i.running === 1 && i.effort === undefined))
 assert.equal(log.filter(i => i.imageSha256).length, 1)
 assert.equal(log.at(-1).imageSha256, createHash('sha256').update(new Uint8Array(await api('puzzle'))).digest('hex'))
@@ -81,6 +94,25 @@ assert.equal(puzzle.verdict.score, 93.75)
 assert.deepEqual(puzzle.verdict.extra, ['AB'])
 assert.deepEqual(puzzle.verdict.missing, ['FI'])
 console.log('✓ 指纹整组串行、SVG、真实图片输入、庞贝 F1 和自动强度')
+
+await configure({ delay: 20, hold: ['test-1'] })
+await submit(api.batch('candy', [1, 3]))
+await eventually('撤权前首项已开始', async () => (await mock()).running === 1)
+await api.setBlockedModels(3, ['gpt-5.4'])
+await eventually('排队期间撤销模型授权', async () => (await checkAccount()).modelRestricted)
+await mock({ hold: [] })
+const revoked = await api.idle()
+assert.equal(revoked.history[0].account.id, api.ids[3])
+assert.equal(revoked.history[0].status, 'failed')
+assert.equal(revoked.history[0].slot, null)
+assert.equal(revoked.history[1].status, 'completed')
+assert.deepEqual((await mock()).log.map(item => item.name), ['test-1'])
+await api.setBlockedModels(3, [])
+await eventually('重新开放模型', async () => (await checkAccount()).allowed)
+await submit(api.batch('candy', [3]))
+assert.equal((await api.idle()).history[0].status, 'completed')
+assert.deepEqual((await mock()).log.map(item => item.name), ['test-1', 'test-3'])
+console.log('✓ 排队期间撤销授权不会发出模型请求，恢复后正常执行一次')
 
 const rp040Hash = '7d5e430b74c371bf1e8c221c6e8080a0e7b486d0567ff012486e27ecf83e3c44'
 assert.equal(createHash('sha256').update(new Uint8Array(await api('rp040'))).digest('hex'), rp040Hash)
@@ -127,6 +159,41 @@ assert.equal(partial.used, 2)
 assert.ok(partial.results.every(r => r.probability === null))
 assert.equal((await mock()).log.length, 3)
 console.log('✓ 第三轮上游失败，保留前两轮排名，不重复计费或显示概率')
+
+for (const third of ['lateInvalid', 'fullInvalid', 'doneInvalid', 'partialInvalid', 'rejected', 'incomplete', 'failedEvent']) {
+  await configure({ delay: 20, third })
+  const request = api.batch('fingerprint', [0], 'xhigh')
+  request.spec.model = 'gpt-6.3-astra'
+  await submit(request)
+  const state = await api.idle()
+  const job = state.history[0]
+  const saved = await report(job)
+  const recovered = ['lateInvalid', 'fullInvalid', 'doneInvalid'].includes(third)
+  assert.equal(job.status, recovered ? 'completed' : 'failed', third)
+  assert.equal(saved.fingerprint.used, recovered ? 3 : 2)
+  assert.equal(saved.samples.length, 3)
+  assert.equal(!!saved.samples[2].recovered, recovered)
+  assert.equal(saved.canRescore, false)
+  assert.equal((await api.http('rescore', { id: job.id })).status, 409)
+  assert.equal(job.tokens.output, null)
+  assert.equal(state.progress.length, 0)
+  if (recovered) {
+    assert.equal(saved.verdict.kind, 'fingerprint')
+    assert.equal(saved.fingerprint.counts[2], third === 'doneInvalid' ? 247 : saved.samples[2].expectedCount)
+    assert.equal(saved.fingerprint.decision, 'scored')
+    assert.match(job.summary, /^指纹推测/)
+  } else {
+    assert.match(job.summary, /第 3 轮/)
+    if (third === 'partialInvalid')
+      assert.ok(job.summary.includes(`247 / ${saved.samples[2].expectedCount}`))
+    assert.equal(saved.verdict, null)
+    assert.equal(saved.fingerprint.decision, 'partial')
+  }
+  const choices = await api('accounts', { clientKeyId: api.clientKeyId, model: request.spec.model })
+  assert.ok(choices.accounts.find(a => a.id === api.ids[0]).allowed)
+  assert.deepEqual((await mock()).log.map(entry => entry.round), [1, 2, 3])
+}
+console.log('✓ 指纹收尾异常只恢复完整采样，半轮、明确失败和截断不计分，账号可继续选择')
 
 await configure({ delay: 350 })
 const batch = await submit(api.batch('fingerprint', [0, 1, 2]))

@@ -94,6 +94,8 @@ pub struct Sample {
     pub prompt: Option<String>,
     #[serde(default)]
     pub truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recovered: bool,
     #[serde(skip)]
     pub complete: bool,
     pub expected_count: Option<usize>,

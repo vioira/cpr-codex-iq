@@ -8,13 +8,13 @@ use crate::{
     storage::Store,
 };
 use gateway_plugin_sdk::{
-    PluginFault,
+    ErrorCode, PluginFault,
     client::{Empty, HostClient, TypedCall, TypedReply},
 };
 use serde::Serialize;
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::{Arc, Mutex as SyncMutex},
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex as SyncMutex, OnceLock},
     time::Duration,
 };
 use tokio::{
@@ -43,7 +43,38 @@ struct Live {
     stop: watch::Sender<bool>,
 }
 
-type Outcome = (Report, Result<(), Failure>);
+enum Outcome {
+    RefreshAccess(u64),
+    Finished(Box<Report>, Result<(), Failure>),
+}
+
+// CPR 在一次维护调用内冻结密钥身份，账号资料和密钥分组则可读到新值。
+struct KeySnapshot {
+    sequence: u64,
+    started_at: i64,
+    groups: OnceLock<Vec<String>>,
+}
+
+impl KeySnapshot {
+    fn stale(&self, job: &Job, check: &Result<catalog::Selection, PluginFault>) -> bool {
+        match check {
+            // 此任务提交时已用新身份通过验权，旧身份却拒绝。新调用的序号已包含
+            // 此任务，若仍被拒绝则正常失败，不能循环刷新。
+            Err(fault) => {
+                job.id > self.sequence
+                    && matches!(fault.code, ErrorCode::Rejected | ErrorCode::Unsupported)
+            }
+            Ok(selection) => {
+                if let Some(groups) = self.groups.get() {
+                    return *groups != selection.key_groups
+                        || selection.updated_at_ms > self.started_at;
+                }
+                let _ = self.groups.set(selection.key_groups.clone());
+                false
+            }
+        }
+    }
+}
 
 impl Queue {
     fn live(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
@@ -95,7 +126,7 @@ impl Queue {
         host: &HostClient,
         running: &mut JoinSet<Outcome>,
     ) -> Result<(), PluginFault> {
-        let mut identities = HashSet::new();
+        let mut identities = HashMap::new();
         while !self.dispatch(host, &mut identities, running).await? {
             if running.is_empty() {
                 // 空闲后归还冻结的 Key 快照，仍有任务时不能提前结束父调用。
@@ -130,7 +161,7 @@ impl Queue {
     async fn dispatch(
         self: &Arc<Self>,
         host: &HostClient,
-        identities: &mut HashSet<String>,
+        identities: &mut HashMap<String, Arc<KeySnapshot>>,
         running: &mut JoinSet<Outcome>,
     ) -> Result<bool, PluginFault> {
         let _guard = self.changes.lock().await;
@@ -141,22 +172,30 @@ impl Queue {
         }
         let mut jobs = Vec::new();
         let mut renew = false;
+        let sequence = ledger.sequence;
         while let Some(job) = ledger.next_ready() {
             let needed = ROUND_LIMIT * job.spec.question.calls() as u32 + Duration::from_secs(120);
+            let key = &job.spec.client_key_id;
             if host.remaining_budget().is_none_or(|budget| budget < needed)
-                || (identities.len() >= 16 && !identities.contains(&job.spec.client_key_id))
+                || (identities.len() >= 16 && !identities.contains_key(key))
             {
                 renew = true;
                 break;
             }
-            identities.insert(job.spec.client_key_id.clone());
-            jobs.push(job.start());
+            let snapshot = identities.entry(key.clone()).or_insert_with(|| {
+                Arc::new(KeySnapshot {
+                    sequence,
+                    started_at: now_ms() as i64,
+                    groups: OnceLock::new(),
+                })
+            });
+            jobs.push((job.start(), Arc::clone(snapshot)));
         }
         if jobs.is_empty() {
             return Ok(renew);
         }
         store.commit(&ledger, version).await?;
-        for job in jobs {
+        for (job, snapshot) in jobs {
             let (stop, mut receiver) = watch::channel(false);
             self.live().insert(
                 job.id,
@@ -172,12 +211,21 @@ impl Queue {
             let queue = Arc::clone(self);
             let host = host.clone();
             running.spawn(async move {
-                let mut report = Report::new(job.id);
+                // 仅在发出任何模型请求之前允许归还旧身份，不能重放已发出的轮次。
+                let check =
+                    catalog::select(&host, &job.spec, std::slice::from_ref(&job.account.id)).await;
+                if snapshot.stale(&job, &check) {
+                    return Outcome::RefreshAccess(job.id);
+                }
+                let mut report = Box::new(Report::new(job.id));
+                if let Err(fault) = check {
+                    return Outcome::Finished(report, Err(gateway::explain(fault).into()));
+                }
                 let outcome = queue.test(&host, &job, &mut receiver, &mut report).await;
                 if job.spec.question == Question::Fingerprint && !*receiver.borrow() {
                     report.fingerprint = crate::fingerprint::analyze(&report.samples).await;
                 }
-                (report, outcome)
+                Outcome::Finished(report, outcome)
             });
         }
         Ok(renew)
@@ -190,10 +238,6 @@ impl Queue {
         stop: &mut watch::Receiver<bool>,
         report: &mut Report,
     ) -> Result<(), Failure> {
-        // 排队期间账号可能被禁用或移出分组，执行前再次检查
-        catalog::select(host, &job.spec, std::slice::from_ref(&job.account.id))
-            .await
-            .map_err(gateway::explain)?;
         let rounds = exam::rounds(job.spec.question)?;
         for (index, round) in rounds.into_iter().enumerate() {
             if *stop.borrow() {
@@ -218,6 +262,7 @@ impl Queue {
             let start = Instant::now();
             let outcome = gateway::execute(host, job, body, &mut sample, stop, progress).await;
             sample.complete = outcome.is_ok();
+            sample.recovered &= sample.complete;
             sample.elapsed_ms = start.elapsed().as_millis() as u64;
             if !sample.request_id.is_empty() {
                 report.samples.push(sample);
@@ -237,11 +282,21 @@ impl Queue {
         store: &Store<'_>,
         done: Result<Outcome, JoinError>,
     ) -> Result<bool, PluginFault> {
-        let (mut report, outcome) = done.map_err(|_| gateway::invalid())?;
-        let retire = outcome.as_ref().is_err_and(|failure| failure.retire);
+        let done = done.map_err(|_| gateway::invalid())?;
         let _guard = self.changes.lock().await;
         // 执行过程中其他页面可能增补、暂停或取消任务，必须重新读取
         let (mut ledger, version) = store.load().await?;
+        let (mut report, outcome) = match done {
+            Outcome::RefreshAccess(id) if ledger.defer_unstarted(id) => {
+                store.commit(&ledger, version).await?;
+                self.live().remove(&id);
+                return Ok(true);
+            }
+            // 验权期间用户已经停止了这项测试，按取消归档。
+            Outcome::RefreshAccess(id) => (Report::new(id), Err(String::from("已取消").into())),
+            Outcome::Finished(report, outcome) => (*report, outcome),
+        };
+        let retire = outcome.as_ref().is_err_and(|failure| failure.retire);
         let mut job = ledger.take_active(report.id).ok_or_else(gateway::invalid)?;
         job.finished_at = Some(now_ms());
         let complete = outcome.is_ok() && job.status != Status::Cancelling;

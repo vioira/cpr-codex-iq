@@ -5,7 +5,7 @@ mod actions;
 use crate::{
     catalog,
     domain::{self, Question, identifier},
-    exam, gateway,
+    exam, fingerprint, gateway,
     storage::Store,
     worker::Queue,
 };
@@ -57,6 +57,7 @@ pub fn registration() -> ManagementRegistration {
         post("api/submit"),
         post("api/control"),
         post("api/report"),
+        post("api/rescore"),
         post("api/clear"),
     ];
     ManagementRegistration {
@@ -144,6 +145,14 @@ struct Lookup {
     id: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReportView {
+    #[serde(flatten)]
+    report: exam::Report,
+    can_rescore: bool,
+}
+
 pub async fn handle(
     queue: &Queue,
     call: TypedCall<ManagementRequest>,
@@ -218,17 +227,21 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
             }
             reply(catalog::account_page(host, key, &model, query.cursor, None).await?)
         }
-        ("POST", "api/report") => {
+        ("POST", path @ ("api/report" | "api/rescore")) => {
             let Lookup { id } = decode(body)?;
             let (ledger, _) = store.load().await?;
-            if let Some(slot) = ledger
-                .history
-                .iter()
-                .find(|job| job.id == id)
-                .and_then(|j| j.slot)
+            if let Some(job) = ledger.history.iter().find(|job| job.id == id)
+                && let Some(slot) = job.slot
                 && let Some(report) = store.report(slot, id).await?
             {
-                return reply(report);
+                if path == "api/report" {
+                    let can_rescore = fingerprint::can_rescore(job, &report);
+                    return reply(ReportView {
+                        report,
+                        can_rescore,
+                    });
+                }
+                return actions::rescore(queue, &store, job, report).await;
             }
             Err(Problem(404, "这条详情已清理或未保存".into()))
         }

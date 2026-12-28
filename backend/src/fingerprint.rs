@@ -1,6 +1,9 @@
 //! Dubias 离线评分。参考参数随插件发布，不访问网络或宿主凭据。
 
-use crate::exam::Sample;
+use crate::{
+    domain::{Job, Question, Status},
+    exam::{Report, Sample},
+};
 use dubias_offline::{AnalysisResult, Decision, Detector, Output, parse_numbers};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -20,6 +23,68 @@ pub struct Fingerprint {
     pub counts: Vec<usize>,
     pub used: usize,
     pub built_at: String,
+}
+
+// 有正文结束标记时仍须满足 Dubias 的最低数量。只有增量时，必须已收齐题目
+// 要求的整数，不能把通常可以排名的半截序列视作完整回答。
+pub fn validate_recovery(sample: &Sample, text_done: bool) -> Result<(), String> {
+    let Some(count @ 292..=332) = sample.expected_count else {
+        return Err("指纹题目数量异常，无法核实回答".into());
+    };
+    if sample.truncated {
+        return Err("响应流校验异常，保存的正文已截断，本轮未计入评分".into());
+    }
+    let received = parse_numbers(&sample.text).len();
+    if !text_done && received < count {
+        return Err(format!(
+            "未收到正文结束标记，只取得 {received} / {count} 个有效整数，本轮未计入评分"
+        ));
+    }
+    let minimum = 80.max((count * 55).div_ceil(100));
+    if received < minimum {
+        return Err(format!(
+            "响应流校验异常，取得 {received} 个有效整数，未达到评分所需的 {minimum} 个"
+        ));
+    }
+    Ok(())
+}
+
+// 旧版不保存每轮的结束事件。仅向原来已采纳两轮、第三轮原文足量的这类
+// 记录提供本地重算，不用正文猜测 HTTP 拒绝、取消、超时或截断的结果。
+pub fn can_rescore(job: &Job, report: &Report) -> bool {
+    job.id == report.id
+        && job.spec.question == Question::Fingerprint
+        && job.status == Status::Failed
+        && job.summary == "第 3 轮 · 请求未通过校验，请检查模型、推理强度和题目类型"
+        && report.verdict.is_none()
+        && report
+            .fingerprint
+            .as_ref()
+            .is_some_and(|fp| fp.used == 2 && fp.counts.len() == 2)
+        && matches!(&report.samples[..], [_, _, last] if validate_recovery(last, false).is_ok())
+        && report
+            .samples
+            .iter()
+            .all(|s| !s.request_id.is_empty() && matches!(s.expected_count, Some(292..=332)))
+}
+
+pub async fn rescore(job: &Job, report: &mut Report) -> Result<(), &'static str> {
+    if !can_rescore(job, report) {
+        return Err("此记录不符合重算条件，请重新打开报告");
+    }
+    // complete 只在当前任务内使用。旧记录里前两轮已经计分，第三轮按原文核验。
+    for sample in &mut report.samples {
+        sample.complete = true;
+    }
+    let result = analyze(&report.samples)
+        .await
+        .ok_or("暂时无法重算，原记录已保留")?;
+    if result.used != Question::Fingerprint.calls() {
+        return Err("有效采样不足三轮，原记录已保留");
+    }
+    report.samples[2].recovered = true;
+    report.fingerprint = Some(result);
+    Ok(())
 }
 
 impl Fingerprint {

@@ -1,7 +1,7 @@
 import type { Choice, Job } from '../src/types.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { accountGroups, availableSelection, latestByAccount, matchAccount, selectionRange, toggleSelection } from '../src/selection.ts'
+import { accountGroups, accountRestriction, availableSelection, latestByAccount, matchAccount, permitted, selectionRange, toggleSelection } from '../src/selection.ts'
 import { svgSource } from '../src/svg.ts'
 
 const ready: Choice = {
@@ -10,6 +10,7 @@ const ready: Choice = {
   email: 'User@example.org',
   enabled: true,
   allowed: true,
+  modelRestricted: false,
 }
 
 test('跨页选择按最初选中顺序去重，遵守队列容量', () => {
@@ -32,6 +33,20 @@ test('刷新时移除已占用、禁用、无权或已消失的账号', () => {
     ],
   ])
   assert.deepEqual(availableSelection(['3', '4', '2', ready.id, '5'], accounts, occupied), [ready.id])
+})
+
+test('账号、密钥和模型限制分别提示，宿主恢复授权后可立即勾选', () => {
+  const denied = { ...ready, allowed: false }
+  const blocked = { ...denied, modelRestricted: true }
+  const disabled = { ...blocked, enabled: false }
+  const idle = new Map<string, Job>()
+  assert.equal(accountRestriction(disabled)?.label, '已停用')
+  assert.equal(accountRestriction(denied)?.label, '密钥受限')
+  assert.equal(accountRestriction(blocked)?.label, '模型受限')
+  for (const account of [disabled, denied, blocked])
+    assert.equal(permitted(account, idle), false)
+  assert.equal(accountRestriction(ready), undefined)
+  assert.equal(permitted(ready, idle), true)
 })
 
 test('支持名称、邮箱和账号标识搜索', () => {

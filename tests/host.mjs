@@ -145,6 +145,10 @@ export async function connect(archive, source = 'upload') {
   const { accounts } = await api('accounts', { clientKeyId: api.clientKeyId, model: 'gpt-5.4' })
   api.ids = names.map(name => accounts.find(a => a.name === name && a.enabled && a.allowed)?.id)
   assert.ok(api.ids.every(Boolean), '模拟账号未全部启用')
+  api.setBlockedModels = (index, models) => call('/api/admin/accounts/batch-update', {
+    accountIds: [api.ids[index]],
+    modelAccess: { mode: models.length ? 'denylist' : 'all', models },
+  })
   api.idle = () => eventually('队列完成', async () => {
     const state = await api('status')
     return !state.pending.length && state

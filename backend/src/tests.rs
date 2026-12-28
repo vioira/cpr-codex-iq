@@ -157,6 +157,39 @@ fn out_of_order_completion_refills_only_available_slots() {
 }
 
 #[test]
+fn refreshing_access_preserves_order_pause_and_cancellation() {
+    let mut queue = Ledger::default();
+    submit(
+        &mut queue,
+        submission("refresh1", Question::Candy, &["a", "b", "c", "d"]),
+    )
+    .unwrap();
+    queue.apply(Action::SetConcurrency {
+        concurrency: Concurrency::try_from(3).unwrap(),
+    });
+    let a = queue.next_ready().unwrap().start();
+    let b = queue.next_ready().unwrap().start();
+    let c = queue.next_ready().unwrap().start();
+    queue.apply(Action::Pause);
+    queue.apply(Action::Cancel { id: b.id });
+    assert!(queue.defer_unstarted(c.id));
+    assert!(queue.defer_unstarted(a.id));
+    assert!(!queue.defer_unstarted(b.id));
+    assert!(!queue.defer_unstarted(a.id));
+    assert!(queue.paused);
+    assert_eq!(queue.pending[0].id, b.id);
+    assert_eq!(queue.pending[0].status, Status::Cancelling);
+    assert!(queue.pending.iter().skip(1).all(|j| j.started_at.is_none()));
+    assert!(queue.interrupt());
+    assert_eq!(queue.history.len(), 1);
+    assert_eq!(queue.history[0].id, b.id);
+    queue.apply(Action::Resume);
+    assert_eq!(queue.next_ready().unwrap().start().id, a.id);
+    assert_eq!(queue.next_ready().unwrap().start().id, c.id);
+    assert_eq!(queue.next_ready().unwrap().start().account.id, "d");
+}
+
+#[test]
 fn lowering_concurrency_from_three_to_one_keeps_running_jobs_and_queues_the_rest() {
     let mut queue = Ledger::default();
     submit(
@@ -508,5 +541,62 @@ fn legacy_fingerprint_report_preserves_original_samples() {
     assert!(matches!(report.verdict, Some(Verdict::Fingerprint)));
     assert_eq!(report.samples[0].text, "1,2,3");
     assert!(!report.samples[0].truncated);
+    assert!(!report.samples[0].recovered);
     assert!(report.samples[0].prompt.is_none());
+}
+
+#[tokio::test]
+async fn only_a_complete_legacy_validation_failure_can_be_rescored() {
+    use crate::fingerprint::{analyze, can_rescore, rescore};
+    let mut ledger = Ledger::default();
+    submit(
+        &mut ledger,
+        submission("legacy-aa", Question::Fingerprint, &["a"]),
+    )
+    .unwrap();
+    let mut job = ledger.next_ready().unwrap().start();
+    job.status = Status::Failed;
+    job.summary = "第 3 轮 · 请求未通过校验，请检查模型、推理强度和题目类型".into();
+    let texts: Vec<String> =
+        serde_json::from_str(include_str!("../../tests/dubias-sample.json")).unwrap();
+    let mut report = Report::new(job.id);
+    for (i, text) in texts.iter().enumerate() {
+        report.samples.push(Sample {
+            request_id: format!("req-{i}"),
+            expected_count: Some(300 + i),
+            text: text.clone(),
+            complete: i < 2,
+            ..Sample::default()
+        });
+    }
+    report.fingerprint = analyze(&report.samples).await;
+    assert_eq!(report.fingerprint.as_ref().unwrap().used, 2);
+    assert!(rescore(&job, &mut report).await.is_err());
+    report.samples[2].text.push_str(&texts[0]);
+    let saved = serde_json::to_value(&report).unwrap();
+    let mut legacy: Report = serde_json::from_value(saved.clone()).unwrap();
+    assert!(legacy.samples.iter().all(|s| !s.complete));
+    assert!(can_rescore(&job, &legacy));
+    let mut other = job.clone();
+    other.status = Status::Cancelled;
+    assert!(!can_rescore(&other, &legacy));
+    other.status = Status::Failed;
+    other.summary.push_str("（HTTP 400）");
+    assert!(!can_rescore(&other, &legacy));
+    legacy.samples[2].truncated = true;
+    assert!(!can_rescore(&job, &legacy));
+    legacy.samples[2].truncated = false;
+    rescore(&job, &mut legacy).await.unwrap();
+    assert_eq!(legacy.fingerprint.as_ref().unwrap().used, 3);
+    assert!(legacy.samples[2].recovered);
+    assert!(!can_rescore(&job, &legacy));
+    legacy.summarize(&mut job, true);
+    assert!(matches!(legacy.verdict, Some(Verdict::Fingerprint)));
+    assert_eq!(job.tokens.output, None);
+    let mut updated = serde_json::to_value(&legacy).unwrap();
+    updated["samples"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("recovered");
+    assert_eq!(updated["samples"], saved["samples"]);
 }

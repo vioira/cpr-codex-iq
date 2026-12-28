@@ -47,12 +47,16 @@ pub async fn models(host: &HostClient, key: &str) -> Result<Vec<String>, PluginF
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Choice {
     #[serde(flatten)]
     pub account: Account,
     pub email: Option<String>,
     pub enabled: bool,
     pub allowed: bool,
+    pub model_restricted: bool,
+    #[serde(skip)]
+    updated_at_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -60,6 +64,25 @@ pub struct Choice {
 pub struct AccountPage {
     pub accounts: Vec<Choice>,
     pub next_cursor: Option<String>,
+}
+
+async fn access(
+    host: &HostClient,
+    key: &str,
+    ids: &[String],
+    model: Option<&str>,
+) -> Result<Vec<bool>, PluginFault> {
+    let result = host
+        .check_access(AccessQuery {
+            client_key_id: key.into(),
+            account_ids: ids.to_vec(),
+            upstream_model: model.map(str::to_owned),
+        })
+        .await?;
+    if result.client_key_id != key || !result.accounts.iter().map(|a| &a.account_id).eq(ids) {
+        return Err(invalid());
+    }
+    Ok(result.accounts.into_iter().map(|a| a.allowed).collect())
 }
 
 // 管理桥单次响应有限，透传宿主的游标，页面可分段读取大目录。
@@ -90,20 +113,23 @@ pub async fn account_page(
         .collect::<Vec<_>>();
     let mut accounts = Vec::with_capacity(entries.len());
     if !entries.is_empty() {
-        let access = host
-            .check_access(AccessQuery {
-                client_key_id: key.into(),
-                account_ids: entries.iter().map(|a| a.account_id.clone()).collect(),
-                upstream_model: Some(model.into()),
-            })
-            .await?;
-        if access.client_key_id != key || access.accounts.len() != entries.len() {
-            return Err(invalid());
-        }
-        for (a, permission) in entries.into_iter().zip(access.accounts) {
-            if permission.account_id != a.account_id {
-                return Err(invalid());
-            }
+        let ids = entries
+            .iter()
+            .map(|a| a.account_id.clone())
+            .collect::<Vec<_>>();
+        let permissions = access(host, key, &ids, Some(model)).await?;
+        // 仅在列表展示受限账号时区分密钥范围和模型限制。提交和执行始终按模型验权。
+        let scope = if selected.is_none()
+            && entries
+                .iter()
+                .zip(&permissions)
+                .any(|(a, ok)| a.enabled && !ok)
+        {
+            Some(access(host, key, &ids, None).await?)
+        } else {
+            None
+        };
+        for (index, (a, allowed)) in entries.into_iter().zip(permissions).enumerate() {
             accounts.push(Choice {
                 account: Account {
                     id: a.account_id,
@@ -111,7 +137,9 @@ pub async fn account_page(
                 },
                 email: a.email,
                 enabled: a.enabled,
-                allowed: permission.allowed,
+                allowed,
+                model_restricted: a.enabled && !allowed && scope.as_ref().is_some_and(|s| s[index]),
+                updated_at_ms: a.updated_at_ms,
             });
         }
     }
@@ -121,20 +149,25 @@ pub async fn account_page(
     })
 }
 
+pub struct Selection {
+    pub accounts: Vec<Account>,
+    pub key_groups: Vec<String>,
+    pub updated_at_ms: i64,
+}
+
 // 重新核验当前 Key 状态、模型和人员选择，不接受页面提交的名称或权限结论
 pub async fn select(
     host: &HostClient,
     spec: &Spec,
     ids: &[String],
-) -> Result<Vec<Account>, PluginFault> {
+) -> Result<Selection, PluginFault> {
     let key = &spec.client_key_id;
-    if !host
+    let facts = host
         .key_facts(ClientKeyFactsQuery {
             client_key_id: key.clone(),
         })
-        .await?
-        .enabled
-    {
+        .await?;
+    if !facts.enabled {
         return Err(PluginFault::new(
             ErrorCode::PermissionDenied,
             "客户端密钥已停用",
@@ -147,6 +180,7 @@ pub async fn select(
         ));
     }
     let mut cursor = None;
+    let mut updated_at_ms = 0;
     let mut candidates = HashMap::with_capacity(ids.len());
     let mut remaining = ids.iter().map(String::as_str).collect::<HashSet<_>>();
     loop {
@@ -155,6 +189,7 @@ pub async fn select(
             let account = choice.account;
             remaining.remove(account.id.as_str());
             if choice.enabled && choice.allowed {
+                updated_at_ms = updated_at_ms.max(choice.updated_at_ms);
                 candidates.insert(account.id.clone(), account);
             }
         }
@@ -163,11 +198,17 @@ pub async fn select(
         }
         cursor = page.next_cursor;
     }
-    ids.iter()
+    let accounts = ids
+        .iter()
         .map(|id| {
             candidates.remove(id).ok_or_else(|| {
                 PluginFault::new(ErrorCode::Rejected, "账号不可用或无权使用所选模型")
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Selection {
+        accounts,
+        key_groups: facts.group_ids,
+        updated_at_ms,
+    })
 }

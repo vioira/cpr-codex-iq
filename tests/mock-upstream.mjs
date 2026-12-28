@@ -25,6 +25,11 @@ function answer(text, name, image) {
     return ['pompeii', JSON.stringify({edges})]
   }
   const index = log.filter(e => e.name === name && e.question === 'fingerprint').length % 3
+  if (index === 2 && ['lateInvalid', 'fullInvalid', 'rejected', 'incomplete', 'failedEvent'].includes(config.third)) {
+    const count = text.match(/\d+/g).map(Number).find(n => n >= 292 && n <= 332)
+    const values = [...JSON.parse(samples[index]), ...JSON.parse(samples[0])]
+    return ['fingerprint', values.slice(0, count).join(', '), 3]
+  }
   const extra = index === 2 && config.third === 'long' ? ' '.repeat(65536) : ''
   return ['fingerprint', samples[index] + extra, index + 1]
 }
@@ -107,6 +112,15 @@ const server = createServer(async (req, res) => {
     // 首段正文后可独立挂起指定账号，由测试控制完成顺序。
     while (config.hold.includes(name) && !res.destroyed) await wait(25)
   }
+  // 同一个流内校验错误，分别发生在正文仍是片段和已收到完整消息之后。
+  function invalidStream(code = 'invalid_request_error') {
+    send('error', {error:{message:'Mock stream error',type:'invalid_request_error',code}})
+    res.end()
+  }
+  if (round === 3 && ['partialInvalid', 'fullInvalid'].includes(current.third)) {
+    await wait(current.delay)
+    return invalidStream()
+  }
   part.text = text
   msg.content = [part]
   msg.status = 'completed'
@@ -114,6 +128,22 @@ const server = createServer(async (req, res) => {
   send('response.content_part.done',{...ref,part})
   send('response.output_item.done',{output_index,item:msg})
   response.output.push(msg)
+  if (round === 3 && ['lateInvalid', 'doneInvalid', 'rejected'].includes(current.third)) {
+    await wait(current.delay)
+    return invalidStream(current.third === 'rejected' ? 'invalid_prompt' : undefined)
+  }
+  if (round === 3 && current.third === 'incomplete') {
+    response.status = 'incomplete'
+    response.incomplete_details = {reason:'max_output_tokens'}
+    send('response.incomplete',{response})
+    return res.end()
+  }
+  if (round === 3 && current.third === 'failedEvent') {
+    response.status = 'failed'
+    response.error = {type:'invalid_request_error',code:'invalid_request_error',message:'Mock failure'}
+    send('response.failed',{response})
+    return res.end()
+  }
   response.status = 'completed'
   if (!current.noUsage) response.usage = {input_tokens:194,output_tokens:486,total_tokens:680,output_tokens_details:{reasoning_tokens:175},input_tokens_details:{cached_tokens:0}}
   send('response.completed',{response})

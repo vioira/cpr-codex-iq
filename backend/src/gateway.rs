@@ -126,10 +126,12 @@ pub async fn execute(
                 stream: opened.stream.clone(),
                 maximum_bytes: 1024 * 1024,
             };
-            let (chunk, payload): (ModelStreamReadResult, _) =
-                call(host, MODEL_STREAM_READ, query, vec![])
-                    .await
-                    .map_err(explain)?;
+            let next = call::<_, ModelStreamReadResult>(host, MODEL_STREAM_READ, query, vec![]);
+            let (chunk, payload) = match next.await {
+                Ok(reply) => reply,
+                // CPR 可能先交付终态事件，下一次读取才返回对应的 RPC 错误。
+                Err(fault) => return rejected.map_or_else(|| answer.read_error(fault), Err),
+            };
             ended = chunk.end;
             if !payload.is_empty() {
                 let batch = ModelEventBatch::decode(&payload)

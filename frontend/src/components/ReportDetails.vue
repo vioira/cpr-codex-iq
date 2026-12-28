@@ -17,8 +17,13 @@ const desk = useDesk()
 const report = shallowRef<Report>()
 const round = ref('0')
 const error = ref('')
+const rescoring = ref(false)
+const rescoreError = ref('')
 const showPrompt = ref(false)
 const sample = computed(() => report.value?.samples[Number(round.value)])
+const recovered = computed(() => report.value?.samples.flatMap((item, i) => item.recovered
+  ? [i + 1]
+  : []) ?? [])
 const rounds = computed(() => report.value?.samples.map((_, i) => ({
   value: String(i),
   label: `第 ${i + 1} 轮`,
@@ -58,6 +63,23 @@ async function load() {
   }
 }
 onMounted(load)
+
+async function rescore() {
+  if (rescoring.value)
+    return
+  rescoring.value = true
+  rescoreError.value = ''
+  try {
+    await api.rescore(props.job.id)
+  }
+  catch (e) {
+    rescoreError.value = errorText(e)
+  }
+  finally {
+    await desk.sync()
+    rescoring.value = false
+  }
+}
 </script>
 
 <template>
@@ -80,8 +102,22 @@ onMounted(load)
           </dd>
         </div>
       </dl>
-      <p v-if="job.status !== 'completed' || job.slot === null" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
+      <div v-if="report?.canRescore" class="flex flex-wrap items-center justify-between gap-2 rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
+        <p class="min-w-48 flex-1">
+          第 3 轮响应流校验异常，但已保存足量整数。可用三轮原文更新评分，无需再次请求模型。
+        </p>
+        <ZButton size="small" :loading="rescoring" @click="rescore">
+          用原文重新评分
+        </ZButton>
+        <p v-if="rescoreError" class="basis-full" role="alert">
+          {{ rescoreError }}
+        </p>
+      </div>
+      <p v-else-if="job.status !== 'completed' || job.slot === null" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
         {{ job.summary }}
+      </p>
+      <p v-if="report?.fingerprint && recovered.length" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
+        第 {{ recovered.join('、') }} 轮返回正文后出现流校验错误。已使用收到的回答评分，未重发请求。用量以宿主记录为准。
       </p>
       <button v-if="job.spec.question !== 'fingerprint' || report?.samples.length" type="button" class="inline-flex w-fit items-center gap-2 font-emphasis text-z-primary-text" :aria-expanded="showPrompt" @click="showPrompt = !showPrompt">
         <BookOpen :size="16" aria-hidden="true" />{{ showPrompt ? '收起题目' : '查看题目' }}

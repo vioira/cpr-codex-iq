@@ -58,6 +58,7 @@ export const api = {
   control: (action: Action) => json<{ paused: boolean, concurrency: number }>('control', action),
   clear: (revision: number) => json<{ cleared: boolean }>('clear', { revision }),
   report: (id: number) => json<Report>('report', { id }),
+  rescore: (id: number) => json<{ id: number }>('rescore', { id }),
   questions: () => json<Prompts>('questions'),
   image: async (kind: PuzzleKind) => {
     const { body, contentType } = await request(kind)

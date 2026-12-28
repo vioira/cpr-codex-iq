@@ -11,7 +11,10 @@ import ResultTag from './ResultTag.vue'
 const props = defineProps<{ jobs: Job[], initialIndex: number }>()
 const desk = useDesk()
 const index = ref(props.initialIndex)
-const job = computed(() => props.jobs[index.value]!)
+const job = computed(() => {
+  const original = props.jobs[index.value]!
+  return desk.history.find(item => item.id === original.id) ?? original
+})
 const locked = computed(() => desk.occupied.has(job.value.account.id))
 </script>
 
@@ -35,7 +38,7 @@ const locked = computed(() => desk.occupied.has(job.value.account.id))
       </div>
     </template>
     <!-- 预留固定阅读区，小屏由弹框的弹性布局压缩。换记录时只重置正文和滚动位置。 -->
-    <ZScrollbar :key="job.id" height="40rem" class="-mr-2 pr-2 sm:-mr-3 sm:pr-3">
+    <ZScrollbar :key="`${job.id}-${job.slot}`" height="40rem" class="-mr-2 pr-2 sm:-mr-3 sm:pr-3">
       <ReportDetails :job="job" />
     </ZScrollbar>
     <template #footer>

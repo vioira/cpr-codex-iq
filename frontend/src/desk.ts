@@ -4,7 +4,7 @@ import type { AccountPage, Action, Choice, ClientKey, Effort, Job, Prompts, Ques
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import { api, ApiError, errorText } from './api'
 import { nonce, topics } from './display'
-import { availableSelection } from './selection'
+import { accountRestriction, availableSelection } from './selection'
 
 const key: InjectionKey<ReturnType<typeof createDesk>> = Symbol('evaluation')
 type Page = 'home' | 'history'
@@ -65,6 +65,8 @@ function createDesk() {
     && selection.value.length > 0 && selection.value.length <= capacity.value)
 
   let catalogGeneration = 0
+  let nextAccessCheck = 0
+  let rechecking = false
   let syncGeneration = 0
   let timer = 0
   let alive = true
@@ -112,11 +114,17 @@ function createDesk() {
       const state = await api.status()
       if (generation !== syncGeneration)
         return
+      const previous = snapshot.value
       snapshot.value = state
       serverOffset = state.now - Date.now()
       now.value = state.now
       syncError.value = ''
       prune()
+      const finished = previous && state.history[0] && previous.history[0]?.id !== state.history[0].id
+      if ((finished && !state.pending.length)
+        || (Date.now() >= nextAccessCheck && accounts.value.some(a => a.enabled && !a.allowed))) {
+        void recheckAccounts()
+      }
     }
     catch (error) {
       if (generation === syncGeneration)
@@ -128,9 +136,22 @@ function createDesk() {
     }
   }
 
-  async function loadCatalog(mode: 'all' | 'models' | 'accounts' = 'all', strict = false) {
+  async function recheckAccounts() {
+    if (!alive || document.hidden || loading.value || rechecking || catalogBusy.value || catalogError.value || !model.value)
+      return
+    rechecking = true
+    try {
+      await loadCatalog('recheck')
+    }
+    finally {
+      rechecking = false
+    }
+  }
+
+  async function loadCatalog(mode: 'all' | 'models' | 'accounts' | 'recheck' = 'all', strict = false) {
     const generation = ++catalogGeneration
-    catalogBusy.value = true
+    const background = mode === 'recheck'
+    catalogBusy.value = !background
     catalogError.value = ''
     const desiredKey = clientKeyId.value
     const desiredModel = model.value
@@ -148,7 +169,7 @@ function createDesk() {
             throw new ApiError(strict ? '原密钥不可用，请重新选择' : '请先在左侧 API 密钥中创建或启用一个密钥')
         }
       }
-      if (mode !== 'accounts') {
+      if (mode === 'all' || mode === 'models') {
         const keyId = clientKeyId.value
         const list = await api.models(keyId)
         if (generation !== catalogGeneration)
@@ -180,7 +201,8 @@ function createDesk() {
       accounts.value = Array.from(choices.values())
     }
     catch (error) {
-      if (generation === catalogGeneration) {
+      // 后台复查失败时保留上一次列表，提交和执行各自仍会重新验权。
+      if (generation === catalogGeneration && !background) {
         catalogError.value = errorText(error)
         accounts.value = []
       }
@@ -188,6 +210,7 @@ function createDesk() {
     finally {
       if (generation === catalogGeneration) {
         catalogBusy.value = false
+        nextAccessCheck = Date.now() + 30000
         prune()
       }
     }
@@ -217,8 +240,10 @@ function createDesk() {
     accountFilter.value = 'selected'
     selection.value = [job.account.id]
     await loadCatalog('all', true)
-    if (!catalogError.value && !selection.value.length)
-      actionError.value = '该账号已不可选，请检查账号状态和密钥权限'
+    if (!catalogError.value && !selection.value.length) {
+      const account = accounts.value.find(a => a.id === job.account.id)
+      actionError.value = (account && accountRestriction(account)?.hint) || '该账号已不可选，请刷新账号列表'
+    }
     await nextTick()
     document.getElementById('account-title')?.focus()
   }
@@ -262,8 +287,11 @@ function createDesk() {
         await api.submit(request)
       }
       catch (error) {
-        if (error instanceof ApiError && error.status >= 400 && error.status < 500)
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
           lastRequest = undefined
+          if (error.status === 403 || error.status === 409)
+            void recheckAccounts()
+        }
         throw error
       }
       lastRequest = undefined
@@ -287,10 +315,13 @@ function createDesk() {
   }
 
   function onVisibilityChange() {
-    if (document.hidden)
+    if (document.hidden) {
       window.clearTimeout(timer)
-    else
+    }
+    else {
       void sync()
+      void recheckAccounts()
+    }
   }
 
   let stopTick = () => {}
@@ -315,6 +346,7 @@ function createDesk() {
   })
   onUnmounted(() => {
     alive = false
+    catalogGeneration++
     stopTick()
     document.removeEventListener('visibilitychange', onVisibilityChange)
     window.clearTimeout(timer)

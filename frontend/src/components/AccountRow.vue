@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { Choice, Job } from '../types'
 import { ZAvatar, ZCheckbox } from '@codex-proxy/ui'
-import { Clock3, LoaderCircle, LockKeyhole } from '@lucide/vue'
+import { CircleAlert, Clock3, LoaderCircle } from '@lucide/vue'
 import { computed } from 'vue'
 import { useDesk } from '../desk'
 import { accountSubtitle, questionLabel, resultLabel, statuses, summaryTone } from '../display'
+import { accountRestriction } from '../selection'
 
 const props = defineProps<{
   account: Choice
@@ -17,13 +18,12 @@ const desk = useDesk()
 const active = computed(() => desk.occupied.get(props.account.id))
 const name = computed(() => props.account.name || props.account.id)
 const secondary = computed(() => accountSubtitle(props.account))
+const restriction = computed(() => accountRestriction(props.account))
 const description = computed(() => {
   if (active.value)
     return `${questionLabel(active.value)} · ${statuses[active.value.status]}`
-  if (!props.account.enabled)
-    return '已停用'
-  if (!props.account.allowed)
-    return '无权限'
+  if (restriction.value)
+    return restriction.value.hint
   return props.order
     ? `按勾选顺序第 ${props.order} 位`
     : '可选'
@@ -72,8 +72,8 @@ function rememberShift(event: MouseEvent) {
           <LoaderCircle v-else class="animate-spin motion-reduce:animate-none" :size="13" aria-hidden="true" />
           {{ statuses[active.status] }}
         </span>
-        <span v-else-if="!account.enabled || !account.allowed" class="state text-z-text-secondary">
-          <LockKeyhole :size="13" aria-hidden="true" />{{ description }}
+        <span v-else-if="restriction" class="state text-z-text-secondary" :title="restriction.hint">
+          <CircleAlert :size="13" aria-hidden="true" class="max-[571px]:hidden" />{{ restriction.label }}
         </span>
         <span v-else class="state text-z-success-text"><span class="size-1.5 rounded-full bg-z-success" />可选</span>
         <span v-if="order" class="sequence rounded-full bg-z-primary font-bold text-z-text-light-solid">{{ order }}</span>

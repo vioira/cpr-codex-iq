@@ -48,7 +48,8 @@ let anchor: string | undefined
 watch([
   search,
   filter,
-  () => desk.accounts,
+  () => desk.clientKeyId,
+  () => desk.model,
 ], () => {
   page.value = 1
   anchor = undefined

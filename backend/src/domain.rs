@@ -306,6 +306,28 @@ impl Ledger {
         Some(job)
     }
 
+    // 仅用于执行前发现权限快照过期的任务。已在停止中的任务不能重新排队。
+    pub fn defer_unstarted(&mut self, id: u64) -> bool {
+        let Some(index) = self
+            .pending
+            .iter()
+            .position(|j| j.id == id && j.status == Status::Running)
+        else {
+            return false;
+        };
+        let Some(mut job) = self.pending.remove(index) else {
+            return false;
+        };
+        job.status = Status::Queued;
+        job.started_at = None;
+        // 仍在执行的账号排在前面，待执行项按原始入队顺序保留，便于中断恢复。
+        let index = self
+            .pending
+            .partition_point(|j| j.status != Status::Queued || j.id < id);
+        self.pending.insert(index, job);
+        true
+    }
+
     pub fn interrupt(&mut self) -> bool {
         let mut interrupted = false;
         while let Some(mut job) = self

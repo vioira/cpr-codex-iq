@@ -20,6 +20,7 @@ export interface ClientKey extends Account {
 
 export interface Choice extends ClientKey {
   allowed: boolean
+  modelRestricted: boolean
   email: string | null
 }
 
@@ -94,6 +95,7 @@ export interface Sample {
   expectedCount: number | null
   prompt?: string
   truncated?: boolean
+  recovered?: boolean
 }
 
 export type Verdict
@@ -111,6 +113,7 @@ export interface Fingerprint {
 }
 
 export interface Report {
+  canRescore: boolean
   fingerprint?: Fingerprint
   id: number
   verdict: Verdict | null

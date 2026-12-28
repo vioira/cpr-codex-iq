@@ -6,6 +6,16 @@ export function permitted(a: Choice, occupied: ReadonlyMap<string, Job>) {
   return a.enabled && a.allowed && !occupied.has(a.id)
 }
 
+export function accountRestriction(a: Choice) {
+  if (!a.enabled)
+    return { label: '已停用', hint: '请在宿主的账号管理中检查启用状态' }
+  if (!a.allowed) {
+    return a.modelRestricted
+      ? { label: '模型受限', hint: '当前密钥可访问此账号，但该账号或分组不允许使用所选模型。可切换模型后再试' }
+      : { label: '密钥受限', hint: '当前密钥不能访问此账号。请检查密钥绑定的分组，或切换密钥后再试' }
+  }
+}
+
 export function availableSelection(ids: string[], accounts: Choice[], occupied: ReadonlyMap<string, Job>) {
   const available = new Set(accounts.filter(a => permitted(a, occupied)).map(a => a.id))
   return ids.filter(id => available.has(id))
