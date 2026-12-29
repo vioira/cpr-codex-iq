@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PatrolConfig, Plan, Schedule } from '../patrol'
+import type { PatrolConfig, PlanDetail, Schedule } from '../patrol'
 import type { Choice, Spec } from '../types'
 import { ZButton, ZCard, ZCheckbox, ZInput, ZInputNumber, ZSegmented, ZSelect } from '@codex-proxy/ui'
 import { ArrowLeft, CalendarClock, Gauge, Search, Users } from '@lucide/vue'
@@ -10,7 +10,7 @@ import { effortOptions, questions, topics } from '../display'
 import { clockLabel, estimate, weekdays, zoneLabel } from '../patrol'
 import { accountRestriction, matchAccount, toggleSelection } from '../selection'
 
-const props = defineProps<{ original?: Plan }>()
+const props = defineProps<{ original?: PlanDetail }>()
 const emit = defineEmits<{ close: [id?: number] }>()
 const desk = useDesk()
 const old = props.original?.config
@@ -69,12 +69,12 @@ const schedule = computed<Schedule>(() => {
     : { kind: 'weekly', minute, weekday: weekday.value }
 })
 const limit = computed({
-  get: () => customLimit.value ?? Math.min(desk.patrol.data.maxDaily, Math.max(calls.value, estimate(schedule.value, count.value, calls.value, 0).peak)),
+  get: () => customLimit.value ?? Math.min((desk.limits?.maxDaily ?? 10000), Math.max(calls.value, estimate(schedule.value, count.value, calls.value, 0).peak)),
   set: (n: number) => customLimit.value = n,
 })
 const usage = computed(() => estimate(schedule.value, count.value, calls.value, limit.value))
 const valid = computed(() => name.value.trim() && spec.value.model && !loading.value && !loadError.value
-  && count.value > 0 && count.value <= desk.patrol.data.maxMembers
+  && count.value > 0 && count.value <= (desk.limits?.maxMembers ?? 1000)
   && (scope.value === 'all' || !missing.value.length)
   && (kind.value === 'interval' || at.value) && limit.value >= calls.value
   && (!props.original?.enabled || confirmed.value))
@@ -86,6 +86,8 @@ async function load(changeKey: boolean) {
   loading.value = true
   loadError.value = ''
   catalog.value = []
+  if (!desk.visible)
+    return
   try {
     if (!desk.keys.some(k => k.enabled && k.id === key)) {
       loadError.value = '原密钥不可用，请重新选择'
@@ -105,7 +107,7 @@ async function load(changeKey: boolean) {
       loadError.value = '请为该密钥选择可用模型'
       return
     }
-    const choices = await api.accounts(key, spec.value.model, () => current === generation)
+    const choices = await api.allAccounts(key, spec.value.model, () => current === generation)
     if (current === generation)
       catalog.value = choices
   }
@@ -177,6 +179,15 @@ watch([
   confirmed.value = false
   configError.value = ''
 }, { deep: true })
+// 编辑器需要完整目录。切到后台时结束当前游标遍历，恢复后重新核验配置。
+watch(() => desk.visible, (visible) => {
+  if (!loading.value)
+    return
+  if (visible)
+    void load(true)
+  else
+    generation++
+})
 onMounted(() => {
   document.getElementById('app')?.scrollTo({ top: 0 })
   document.getElementById('plan-name')?.focus({ preventScroll: true })
@@ -295,8 +306,8 @@ onUnmounted(() => generation++)
             <p class="note">
               当前 <strong class="text-z-text">{{ available.length }}</strong> 个可用账号。每轮重新读取，自动纳入新增账号，跳过已占用、停用和受限账号。
             </p>
-            <p v-if="count > desk.patrol.data.maxMembers" role="alert" class="text-z-sm text-z-error-text">
-              超过 {{ desk.patrol.data.maxMembers }} 个账号，请改用指定账号。
+            <p v-if="count > (desk.limits?.maxMembers ?? 1000)" role="alert" class="text-z-sm text-z-error-text">
+              超过 {{ (desk.limits?.maxMembers ?? 1000) }} 个账号，请改用指定账号。
             </p>
           </template>
           <template v-else>
@@ -348,7 +359,7 @@ onUnmounted(() => generation++)
           </dl>
           <div class="field">
             <span>每日请求上限</span>
-            <ZInputNumber v-model="limit" aria-label="每日请求上限" :min="calls" :max="desk.patrol.data.maxDaily" :precision="0" />
+            <ZInputNumber v-model="limit" aria-label="每日请求上限" :min="calls" :max="(desk.limits?.maxDaily ?? 10000)" :precision="0" />
           </div>
           <p class="note">
             按当前名单预估，未扣除上限。每个账号预留 {{ calls }} 次请求，立即巡检与复测也计入上限。失败或停止不返还预留额度。每天按计划时区的零点重置。

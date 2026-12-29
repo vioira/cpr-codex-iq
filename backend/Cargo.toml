@@ -10,7 +10,7 @@ license = "Apache-2.0"
 dubias-offline = { path = "vendor/dubias" }
 base64 = "0.23.0"
 gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "e110812fe1b6726459ce709ec11e7cb4f59c9643", features = ["io"] }
-serde = { version = "1.0.228", features = ["derive"] }
+serde = { version = "1.0.228", features = ["derive", "rc"] }
 serde_json = "1.0.150"
 tokio = { version = "1.52.3", default-features = false, features = ["io-std", "macros", "rt", "sync", "time"] }
 

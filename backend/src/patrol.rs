@@ -10,7 +10,10 @@ use crate::{
 pub use health::{Health, Member};
 pub use schedule::Schedule;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 pub const MAX_PLANS: usize = 8;
 pub const MAX_MEMBERS: usize = 1000;
@@ -118,7 +121,8 @@ pub struct Plan {
     #[serde(default)]
     pub member_pages: Vec<bool>,
     #[serde(skip)]
-    pub members: Vec<Member>,
+    // 已提交视图和写事务共用名单，只有变更中的计划需要复制成员。
+    pub members: Arc<Vec<Member>>,
     #[serde(skip)]
     pub dirty: bool,
     #[serde(skip)]
@@ -137,7 +141,7 @@ impl Plan {
             used: 0,
             usage_day: schedule::day(now, config.offset_minutes),
             config,
-            members: Vec::new(),
+            members: Arc::default(),
             count: 0,
             last_dispatch: 0,
             member_pages: Vec::new(),
@@ -153,7 +157,7 @@ impl Plan {
             || config.consecutive != self.config.consecutive
             || config.min_score != self.config.min_score
         {
-            self.members.clear();
+            self.members = Arc::default();
         }
         if self.enabled
             && (config.schedule != self.config.schedule
@@ -209,23 +213,24 @@ impl Plan {
     }
 
     fn refresh_members(&mut self, accounts: Vec<Account>) {
-        let mut previous: HashMap<_, _> = self
-            .members
-            .drain(..)
+        let mut previous: HashMap<_, _> = Arc::unwrap_or_clone(std::mem::take(&mut self.members))
+            .into_iter()
             .map(|m| (m.account.id.clone(), m))
             .collect();
-        self.members = accounts
-            .into_iter()
-            .map(|a| {
-                if let Some(mut member) = previous.remove(&a.id) {
-                    member.account = a.for_index();
-                    member.waiting = false;
-                    member
-                } else {
-                    Member::new(a)
-                }
-            })
-            .collect();
+        self.members = Arc::new(
+            accounts
+                .into_iter()
+                .map(|a| {
+                    if let Some(mut member) = previous.remove(&a.id) {
+                        member.account = a.for_index();
+                        member.waiting = false;
+                        member
+                    } else {
+                        Member::new(a)
+                    }
+                })
+                .collect(),
+        );
         self.count = self.members.len();
     }
 
@@ -289,7 +294,7 @@ impl Plan {
                     };
                     self.refresh_members(roster);
                 }
-                for member in &mut self.members {
+                for member in Arc::make_mut(&mut self.members) {
                     let id = &member.account.id;
                     if only.is_some_and(|single| single != id) {
                         continue;
@@ -325,7 +330,7 @@ impl Plan {
         }
         let calls = self.config.spec.question.calls();
         let mut next = None;
-        for member in &mut self.members {
+        for member in Arc::make_mut(&mut self.members) {
             if !member.waiting {
                 continue;
             }
@@ -360,7 +365,7 @@ impl Plan {
         job.patrol_id = Some(self.id);
         // 本轮已用完额度时立即结算余下的名单，不让积压的任务跨过零点再消耗次日额度。
         if self.used + calls > self.config.daily_limit {
-            for member in &mut self.members {
+            for member in Arc::make_mut(&mut self.members) {
                 if member.waiting {
                     member.waiting = false;
                     run.limited += 1;
@@ -428,7 +433,7 @@ impl Patrol {
     pub fn skip_occupied(&mut self, ids: &[String], at: u64) {
         for plan in self.plans.iter_mut().filter(|p| p.busy()) {
             let Some(run) = &mut plan.last else { continue };
-            for member in &mut plan.members {
+            for member in Arc::make_mut(&mut plan.members) {
                 if member.waiting && ids.contains(&member.account.id) {
                     member.waiting = false;
                     run.occupied += 1;
@@ -448,7 +453,7 @@ impl Patrol {
                 && (matches!(action, Action::CancelAll { .. })
                     || matches!(action, Action::CancelBatch { batch } if *batch == run.batch))
             {
-                for member in &mut plan.members {
+                for member in Arc::make_mut(&mut plan.members) {
                     if member.waiting {
                         run.cancelled += 1;
                         member.waiting = false;
@@ -469,8 +474,7 @@ impl Patrol {
         let plan = self
             .plan_mut(job.patrol_id.expect("巡检编号"))
             .expect("运行中计划不能删除");
-        let member = plan
-            .members
+        let member = Arc::make_mut(&mut plan.members)
             .iter_mut()
             .find(|m| m.account.id == job.account.id)
             .expect("计划成员");

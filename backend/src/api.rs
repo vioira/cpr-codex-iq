@@ -2,6 +2,10 @@
 
 mod actions;
 mod patrol;
+mod queries;
+mod sync;
+#[cfg(test)]
+mod tests;
 
 use crate::{
     catalog,
@@ -46,6 +50,35 @@ pub fn registration() -> ManagementRegistration {
         response_content_types: vec![JSON.into()],
     };
     let routes = vec![
+        get("v2/bootstrap", JSON),
+        post("v2/watch"),
+        get("v2/queue", JSON),
+        post("v2/queue/submit"),
+        post("v2/queue/control"),
+        get("v2/keys", JSON),
+        post("v2/models"),
+        post("v2/accounts/query"),
+        post("v2/accounts/summary"),
+        post("v2/accounts/access"),
+        post("v2/history/query"),
+        post("v2/history/summary"),
+        post("v2/history/clear"),
+        post("v2/reports/detail"),
+        post("v2/reports/rescore"),
+        get("v2/patrol/plans", JSON),
+        post("v2/patrol/plan"),
+        post("v2/patrol/members"),
+        post("v2/patrol/history"),
+        post("v2/patrol/plans/save"),
+        post("v2/patrol/plans/enable"),
+        post("v2/patrol/plans/delete"),
+        post("v2/patrol/runs/start"),
+        post("v2/patrol/runs/stop"),
+        get("v2/questions", JSON),
+        get("v2/puzzle", "image/jpeg"),
+        get("v2/solution", "image/jpeg"),
+        get("v2/rp040", "image/png"),
+        // 过渡期内向旧版管理页与脚本提供原合同。
         get("api/status", JSON),
         get("api/patrol", JSON),
         post("api/patrol"),
@@ -163,6 +196,9 @@ pub async fn handle(
     match route(queue, call).await {
         Ok(reply) => Ok(reply),
         Err(Problem(status, message)) => {
+            if matches!(status, 409 | 502) {
+                queue.views.checked(false);
+            }
             let payload = serde_json::to_vec(&json!({ "message": message }))
                 .map_err(|_| gateway::invalid())?;
             Ok(bytes(status, JSON, payload))
@@ -179,60 +215,83 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
     let store = queue.store(host);
     let body = &call.payload;
     match (call.request.method.as_str(), call.request.path.as_str()) {
+        ("GET", "v2/bootstrap") => sync::bootstrap(queue, queue.view(host, true).await?.as_ref()),
+        ("POST", "v2/watch") => {
+            let request = decode(body)?;
+            sync::changes(queue, queue.view(host, true).await?, request).await
+        }
+        ("GET", "v2/queue") => sync::queue_view(queue.view(host, false).await?.as_ref()),
+        ("POST", "v2/accounts/summary") => queries::accounts(
+            queue.patrol_view(host, false).await?.as_ref(),
+            decode(body)?,
+        ),
+        ("POST", "v2/accounts/access") => reply(catalog::recheck(host, decode(body)?).await?),
+        ("POST", path @ ("v2/history/query" | "v2/history/summary")) => queries::history(
+            queue.view(host, false).await?.as_ref(),
+            decode(body)?,
+            path.ends_with("/summary"),
+        ),
+        ("GET", "v2/patrol/plans") => {
+            queries::plans(queue.patrol_view(host, false).await?.as_ref(), None)
+        }
+        ("POST", "v2/patrol/plan") => queries::plans(
+            queue.patrol_view(host, false).await?.as_ref(),
+            Some(decode::<Lookup>(body)?.id),
+        ),
+        ("POST", path @ ("v2/patrol/history" | "v2/patrol/members")) => queries::patrol(
+            queue.patrol_view(host, false).await?.as_ref(),
+            decode(body)?,
+            path.ends_with("/history"),
+        ),
+        ("POST", path) if path.starts_with("v2/patrol/") => {
+            patrol::change(queue, host, patrol::command(path, body)?).await
+        }
         ("GET", "api/status") => {
-            // 保证进度和队列属于同一次调度，避免完成、补位之间读到其他账号的进度。
-            let _guard = queue.changes.lock().await;
-            let (ledger, version) = store.index().await?;
+            let view = queue.view(host, true).await?;
             reply(json!({
-                "revision": version.unwrap_or(0),
-                "now": domain::now_ms(),
-                "paused": ledger.paused,
-                "patrolRevision": ledger.patrol.revision,
-                "patrolActive": ledger.patrol.active,
-                "concurrency": ledger.concurrency,
+                "revision": view.revision, "now": domain::now_ms(),
+                "paused": view.paused, "patrolRevision": view.patrol.source.revision,
+                "patrolActive": view.patrol.source.active, "concurrency": view.concurrency,
                 "maxConcurrency": domain::MAX_CONCURRENCY,
                 "roundLimitMinutes": gateway::ROUND_LIMIT_MINUTES,
-                "pending": ledger.pending,
-                "history": ledger.history,
-                "preferences": ledger.preferences,
-                "progress": queue.progress(),
-                "maxPending": domain::MAX_PENDING,
-                "historyLimit": domain::HISTORY,
+                "pending": *view.pending, "history": *view.history,
+                "preferences": view.preferences, "progress": queue.visible_progress(&view),
+                "maxPending": domain::MAX_PENDING, "historyLimit": domain::HISTORY,
             }))
         }
         ("GET", "api/patrol") => {
-            let _guard = queue.changes.lock().await;
-            let (ledger, _) = store.load().await?;
-            patrol::overview(&ledger)
+            patrol::overview(&queue.patrol_view(host, true).await?.patrol.source)
         }
         ("POST", "api/patrol") => patrol::change(queue, host, decode(body)?).await,
         ("POST", "api/patrol/accounts") => {
             let Lookup { id } = decode(body)?;
-            let _guard = queue.changes.lock().await;
-            let (ledger, _) = store.load().await?;
-            let plan = ledger
+            let view = queue.patrol_view(host, true).await?;
+            let plan = view
                 .patrol
+                .source
                 .plan(id)
                 .ok_or_else(|| conflict("该计划已删除"))?;
             reply(&plan.members)
         }
-        ("GET", "api/keys") => reply(catalog::keys(host).await?),
-        ("GET", "api/questions") => reply(json!({
+        ("GET", "api/keys" | "v2/keys") => reply(catalog::keys(host).await?),
+        ("GET", "api/questions" | "v2/questions") => reply(json!({
             "candy": prompts(Question::Candy)?,
             "fingerprint": prompts(Question::Fingerprint)?,
             "pelican": prompts(Question::Pelican)?,
             "pompeii": prompts(Question::Pompeii)?,
         })),
-        ("GET", "api/puzzle") => Ok(bytes(200, "image/jpeg", exam::PUZZLE.to_vec())),
-        ("GET", "api/solution") => Ok(bytes(200, "image/jpeg", exam::SOLUTION.to_vec())),
-        ("GET", "api/rp040") => Ok(bytes(200, "image/png", exam::RP040.to_vec())),
-        ("POST", path @ ("api/models" | "api/accounts")) => {
+        ("GET", "api/puzzle" | "v2/puzzle") => Ok(bytes(200, "image/jpeg", exam::PUZZLE.to_vec())),
+        ("GET", "api/solution" | "v2/solution") => {
+            Ok(bytes(200, "image/jpeg", exam::SOLUTION.to_vec()))
+        }
+        ("GET", "api/rp040" | "v2/rp040") => Ok(bytes(200, "image/png", exam::RP040.to_vec())),
+        ("POST", path @ ("api/models" | "api/accounts" | "v2/models" | "v2/accounts/query")) => {
             let query: CatalogQuery = decode(body)?;
             let key = &query.client_key_id;
             if !identifier(key) {
                 return Err(bad("请选择客户端密钥"));
             }
-            if path == "api/models" {
+            if path.ends_with("/models") {
                 return reply(catalog::models(host, key).await?);
             }
             let model = query
@@ -248,27 +307,44 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
             }
             reply(catalog::account_page(host, key, &model, query.cursor, None).await?)
         }
-        ("POST", path @ ("api/report" | "api/rescore")) => {
+        (
+            "POST",
+            path @ ("api/report" | "api/rescore" | "v2/reports/detail" | "v2/reports/rescore"),
+        ) => {
             let Lookup { id } = decode(body)?;
-            let (ledger, _) = {
-                let _guard = queue.changes.lock().await;
-                store.load().await?
+            let view = queue.view(host, false).await?;
+            let view = if !view.patrol.loaded && !view.history.iter().any(|job| job.id == id) {
+                queue.patrol_view(host, false).await?
+            } else {
+                view
             };
-            if let Some(job) = ledger
+            if let Some(job) = view
                 .history
                 .iter()
-                .chain(ledger.patrol.history.iter().map(|e| &e.job))
+                .chain(view.patrol.source.history.iter().map(|e| &e.job))
                 .find(|job| job.id == id)
-                && let Some(slot) = job.slot
-                && let Some(report) = store.report(slot, id, job.patrol_id.is_some()).await?
             {
-                if path == "api/report" {
+                if path == "v2/reports/detail" && job.slot.is_none() {
+                    return reply(json!({"job":queries::job(job),"report":null}));
+                }
+                let gone = || Problem(404, "这条详情已清理或未保存".into());
+                let slot = job.slot.ok_or_else(gone)?;
+                let report = store
+                    .report(slot, id, job.patrol_id.is_some())
+                    .await?
+                    .ok_or_else(gone)?;
+                if !path.ends_with("/rescore") {
                     let can_rescore =
                         job.patrol_id.is_none() && fingerprint::can_rescore(job, &report);
-                    return reply(ReportView {
+                    let detail = ReportView {
                         report,
                         can_rescore,
-                    });
+                    };
+                    return if path == "api/report" {
+                        reply(detail)
+                    } else {
+                        reply(json!({"job":queries::job(job),"report":detail}))
+                    };
                 }
                 if job.patrol_id.is_some() {
                     return Err(bad("巡检报告不支持重新评分"));
@@ -277,9 +353,15 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
             }
             Err(Problem(404, "这条详情已清理或未保存".into()))
         }
-        ("POST", "api/submit") => actions::submit(queue, host, decode(body)?).await,
-        ("POST", "api/control") => actions::control(queue, host, decode(body)?).await,
-        ("POST", "api/clear") => actions::clear(queue, host, decode(body)?).await,
+        ("POST", "api/submit" | "v2/queue/submit") => {
+            actions::submit(queue, host, decode(body)?).await
+        }
+        ("POST", "api/control" | "v2/queue/control") => {
+            actions::control(queue, host, decode(body)?).await
+        }
+        ("POST", "api/clear" | "v2/history/clear") => {
+            actions::clear(queue, host, decode(body)?).await
+        }
         _ => Err(Problem(404, "未知管理接口".into())),
     }
 }

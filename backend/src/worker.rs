@@ -6,7 +6,8 @@ use crate::{
     exam::{self, Report, Sample},
     gateway::{self, Failure, ROUND_LIMIT},
     patrol::Config,
-    storage::{PatrolCache, Store},
+    storage::Store,
+    views::{View, Views},
 };
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
@@ -19,7 +20,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex, Notify, watch},
+    sync::{Mutex, Notify, oneshot, watch},
     task::{JoinError, JoinSet},
     time::{Instant, timeout},
 };
@@ -27,7 +28,8 @@ use tokio::{
 #[derive(Default)]
 pub struct Queue {
     pub changes: Mutex<()>,
-    cache: PatrolCache,
+    pub views: Views,
+    pub waiters: SyncMutex<HashMap<String, oneshot::Sender<()>>>,
     consumer: Mutex<()>,
     pub wake: Notify,
     live: SyncMutex<BTreeMap<u64, Live>>,
@@ -90,17 +92,67 @@ impl KeySnapshot {
 
 impl Queue {
     pub fn store<'a>(&'a self, host: &'a HostClient) -> Store<'a> {
-        Store(host, &self.cache)
+        Store(host, &self.views)
+    }
+
+    // 常规读取仅复制快照。校验过期时复用同一个主索引读取，只有版本变化才重新装载。
+    pub async fn view(&self, host: &HostClient, verify: bool) -> Result<Arc<View>, PluginFault> {
+        let store = self.store(host);
+        if let Some(view) = self.views.get() {
+            if !verify || self.views.fresh() {
+                return Ok(view);
+            }
+        } else {
+            let (ledger, revision) = store.index().await?;
+            return Ok(self.views.prime(&ledger, revision.unwrap_or(0)));
+        }
+        let _guard = self.changes.lock().await;
+        let current = self.views.get().ok_or_else(gateway::invalid)?;
+        if self.views.fresh() {
+            return Ok(current);
+        }
+        let (ledger, revision) = store.index().await?;
+        if current.revision == revision.unwrap_or(0) {
+            self.views.checked(true);
+            return Ok(current);
+        }
+        store.load_index(ledger, revision).await?;
+        self.views.get().ok_or_else(gateway::invalid)
+    }
+
+    pub async fn patrol_view(
+        &self,
+        host: &HostClient,
+        verify: bool,
+    ) -> Result<Arc<View>, PluginFault> {
+        let view = self.view(host, verify).await?;
+        if view.patrol.loaded {
+            return Ok(view);
+        }
+        let _guard = self.changes.lock().await;
+        if !self.views.get().is_some_and(|v| v.patrol.loaded) {
+            self.store(host).load().await?;
+        }
+        self.views.get().ok_or_else(gateway::invalid)
+    }
+
+    pub fn visible_progress(&self, view: &View) -> Vec<Progress> {
+        self.live()
+            .values()
+            .filter(|l| {
+                view.pending.iter().any(|j| {
+                    j.id == l.progress.id
+                        && matches!(j.status, Status::Running | Status::Cancelling)
+                })
+            })
+            .map(|l| l.progress)
+            .collect()
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
         self.live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub fn progress(&self) -> Vec<Progress> {
-        self.live().values().map(|l| l.progress).collect()
     }
 
     pub fn cancel(&self, id: u64) {

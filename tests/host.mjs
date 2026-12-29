@@ -75,22 +75,32 @@ async function releaseLocation(kind, archive, version) {
   return { kind, repository, tag, asset, allow_prerelease: false }
 }
 
+async function addAccount(name, index) {
+  await call('/api/admin/accounts/import', {
+    provider: 'openai',
+    data: {
+      authentication_kind: 'api_key', name,
+      base_url: `${upstream}/test-${index}/v1`,
+      api_key: 'sk-mock-' + randomUUID(), protocol: 'responses', transport: 'http',
+    },
+  })
+}
+
+export async function extendCatalog() {
+  const list = await call('/api/admin/accounts?page=1&pageSize=30&provider=openai')
+  assert.deepEqual(list.items.map(a => a.name).sort(), [...names].sort(), '只为本次测试的六个模拟账号扩充目录')
+  for (let i = names.length; i < 108; i++)
+    await addAccount('分页测试-' + String(i).padStart(3, '0'), i)
+}
+
 async function fixtures(archive, source) {
   const list = await call('/api/admin/accounts?page=1&pageSize=30&provider=openai')
   assert.equal(list.items.length, 0, '仅允许在空白的临时宿主上写入测试数据')
   await call('/api/admin/client-keys/create', {
     name: '测评专用', groupIds: [], maxConcurrency: 0, requestsPerMinute: 0,
   })
-  for (const [index, name] of names.entries()) {
-    await call('/api/admin/accounts/import', {
-      provider: 'openai',
-      data: {
-        authentication_kind: 'api_key', name,
-        base_url: `${upstream}/test-${index}/v1`,
-        api_key: 'sk-mock-' + randomUUID(), protocol: 'responses', transport: 'http',
-      },
-    })
-  }
+  for (const [index, name] of names.entries())
+    await addAccount(name, index)
   const bytes = await readFile(archive)
   const sha = createHash('sha256').update(bytes).digest('hex')
   const { version } = JSON.parse(await readFile(new URL('../plugin.json', import.meta.url), 'utf8'))
@@ -127,10 +137,22 @@ export async function connect(archive, source = 'upload') {
   assert.equal(instance.compatibilityWarning, null)
   assert.equal(instance.runtime.status, 'running')
   assert.equal(instance.runtime.actualArtifactSha256, target.artifactSha256)
-  const path = '/api/admin/plugins/extensions/' +
-    [target.instanceId, target.artifactSha256, target.revision].join('/') + '/api/api/'
+  const root = '/api/admin/plugins/extensions/' +
+    [target.instanceId, target.artifactSha256, target.revision].join('/') + '/api/'
+  const path = root + 'api/'
   const api = (name, data) => call(path + name, data)
   api.http = (name, data) => http(path + name, data)
+  api.v2 = (name, data) => call(root + 'v2/' + name, data)
+  api.v2.http = (name, data) => http(root + 'v2/' + name, data)
+  api.monitor = (page) => {
+    const requests = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (url.pathname.startsWith(root))
+        requests.push(url.pathname.slice(root.length))
+    })
+    return requests
+  }
   api.route = `/plugins/${target.instanceId}/codex-iq`
   api.cookies = cookies.map((item) => {
     const [name, ...value] = item.split('=')

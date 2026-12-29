@@ -1,8 +1,8 @@
-import type { Choice, Job, Spec } from './types.ts'
+import type { Choice, Job, Question } from './types.ts'
 
 export type AccountFilter = 'all' | 'available' | 'occupied' | 'selected'
 
-export function permitted(a: Choice, occupied: ReadonlyMap<string, Job>) {
+export function permitted(a: Choice, occupied: ReadonlyMap<string, unknown>) {
   return a.enabled && a.allowed && !occupied.has(a.id)
 }
 
@@ -16,7 +16,7 @@ export function accountRestriction(a: Choice) {
   }
 }
 
-export function availableSelection(ids: string[], accounts: Choice[], occupied: ReadonlyMap<string, Job>) {
+export function availableSelection(ids: string[], accounts: Choice[], occupied: ReadonlyMap<string, unknown>) {
   const available = new Set(accounts.filter(a => permitted(a, occupied)).map(a => a.id))
   return ids.filter(id => available.has(id))
 }
@@ -40,7 +40,7 @@ export function matchAccount(a: Choice, text: string) {
   return !query || [a.name, a.id, a.email].some(value => value?.toLocaleLowerCase().includes(query))
 }
 
-export function accountGroups(accounts: Choice[], search: string, occupied: ReadonlyMap<string, Job>, selected: ReadonlyMap<string, number>) {
+export function accountGroups(accounts: Choice[], search: string, occupied: ReadonlyMap<string, unknown>, selected: ReadonlyMap<string, number>) {
   const all = accounts.filter(a => matchAccount(a, search))
   return {
     all,
@@ -81,19 +81,14 @@ export interface AccountHistory {
   matching: Job[]
 }
 
-function matchesResultFilter(a: Spec, b: Spec) {
-  return a.question === b.question && a.model === b.model && a.effort === b.effort
-    && (a.question !== 'pompeii' || a.rp040 === b.rp040)
-}
-
-export function historyByAccount(history: Job[], spec: Spec) {
+export function historyByAccount(history: Job[], question: Question) {
   // 宿主将新归档的记录放在最前。并行完成时不能依据提交编号排序。
   const groups = new Map<string, AccountHistory>()
   for (const job of history) {
     const id = job.account.id
     const records: AccountHistory = groups.get(id) ?? { all: [], matching: [] }
     records.all.push(job)
-    if (matchesResultFilter(job.spec, spec))
+    if (job.spec.question === question)
       records.matching.push(job)
     groups.set(id, records)
   }

@@ -52,7 +52,7 @@ export interface Tokens {
 export interface Job {
   id: number
   batch: number
-  patrolId?: number
+  patrolId?: number | null
   account: Account
   spec: Spec
   status: Status
@@ -62,7 +62,7 @@ export interface Job {
   summary: string
   tokens: Tokens
   observedModel: string | null
-  slot: number | null
+  hasReport: boolean
 }
 
 export interface Progress {
@@ -71,21 +71,69 @@ export interface Progress {
   chars: number
 }
 
-export interface Snapshot {
-  revision: number
-  patrolRevision: number
-  patrolActive: boolean
-  now: number
-  paused: boolean
-  concurrency: number
+export type Pending = Pick<Job, 'id' | 'account' | 'spec' | 'batch' | 'status' | 'startedAt' | 'patrolId'>
+export type Recent = Pick<Job, 'id' | 'spec' | 'status' | 'summary' | 'startedAt' | 'finishedAt'>
+export interface Versions {
+  queue: number
+  history: number
+  plans: number
+  members: number
+  patrolHistory: number
+  badges: number
+}
+export interface Limits {
   maxConcurrency: number
   roundLimitMinutes: number
-  pending: Job[]
-  history: Job[]
-  preferences: Spec | null
-  progress: Progress[]
   maxPending: number
   historyLimit: number
+  maxDaily: number
+  maxMembers: number
+  maxPlans: number
+}
+export interface Bootstrap {
+  revision: number
+  epoch: string
+  versions: Versions
+  now: number
+  preferences: Spec | null
+  limits: Limits
+}
+export interface ChangeSet extends Pick<Bootstrap, 'epoch' | 'versions' | 'now'> {
+  revision: number
+  progress?: Progress[]
+}
+export interface Queue {
+  revision: number
+  version: number
+  paused: boolean
+  patrolActive: boolean
+  waiting: number | null
+  concurrency: number
+  pending: Pending[]
+}
+
+export interface Page<T> {
+  total: number
+  items: T[]
+}
+export interface Archive<T> extends Page<T> {
+  orderedIds: number[]
+}
+export interface HistoryPage extends Archive<Job> {
+  completed: number
+  failed: number
+  count: number
+  revision: number
+  version: number
+}
+export interface HistoryFilter {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  question?: Question
+  status?: Status
+  accountId?: string
+  version?: number
 }
 
 export interface Sample {

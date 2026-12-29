@@ -2,21 +2,21 @@
 import type { Job, Report } from '../types'
 import { ZButton, ZSegmented } from '@codex-proxy/ui'
 import { BookOpen } from '@lucide/vue'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import { computed, ref, toRef } from 'vue'
 import { api, errorText } from '../api'
 import { useDesk } from '../desk'
-import { amount, duration, efforts, formatTime, jobTime, totalTokens } from '../display'
+import { amount, duration, efforts, formatTime, jobTime, keyLabel, totalTokens } from '../display'
 import Artwork from './Artwork.vue'
 import CopyText from './CopyText.vue'
 import FingerprintPanel from './FingerprintPanel.vue'
 import Prompts from './Prompts.vue'
 import PuzzleImage from './PuzzleImage.vue'
 
-const props = defineProps<{ job: Job }>()
+const props = defineProps<{ job: Job, report: Report | null }>()
+const emit = defineEmits<{ rescored: [] }>()
 const desk = useDesk()
-const report = shallowRef<Report>()
+const report = toRef(props, 'report')
 const round = ref('0')
-const error = ref('')
 const rescoring = ref(false)
 const rescoreError = ref('')
 const showPrompt = ref(false)
@@ -51,18 +51,6 @@ const metrics = computed(() => [
     amount(totalTokens(props.job.tokens)),
   ],
 ])
-async function load() {
-  error.value = ''
-  if (props.job.slot === null)
-    return
-  try {
-    report.value = await api.report(props.job.id)
-  }
-  catch (e) {
-    error.value = errorText(e)
-  }
-}
-onMounted(load)
 
 async function rescore() {
   if (rescoring.value)
@@ -71,6 +59,7 @@ async function rescore() {
   rescoreError.value = ''
   try {
     await api.rescore(props.job.id)
+    emit('rescored')
   }
   catch (e) {
     rescoreError.value = errorText(e)
@@ -89,7 +78,7 @@ async function rescore() {
         <span class="wrap-anywhere">请求模型 <b class="text-z-text">{{ job.spec.model }}</b></span>
         <span class="wrap-anywhere">返回模型 <b class="text-z-text">{{ job.observedModel || '—' }}</b></span>
         <span>推理强度 <b class="text-z-text">{{ efforts[job.spec.effort] }}</b></span>
-        <span>密钥 <b class="text-z-text">{{ desk.keys.find(k => k.id === job.spec.clientKeyId)?.name ?? `ID · ${job.spec.clientKeyId.slice(-8)}` }}</b></span>
+        <span>密钥 <b class="text-z-text">{{ keyLabel(desk.keys, job.spec.clientKeyId) }}</b></span>
         <span class="sm:ml-auto tabular-nums">{{ formatTime(job.finishedAt, true) }} · 批次 #{{ job.batch }}</span>
       </div>
       <dl class="grid grid-cols-2 gap-3 rounded-z-lg bg-z-fill-alter px-4 py-3 wrap-anywhere min-[370px]:grid-cols-3 sm:grid-cols-5 sm:p-4">
@@ -113,7 +102,7 @@ async function rescore() {
           {{ rescoreError }}
         </p>
       </div>
-      <p v-else-if="job.status !== 'completed' || job.slot === null" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
+      <p v-else-if="job.status !== 'completed' || !job.hasReport" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
         {{ job.summary }}
       </p>
       <p v-if="report?.fingerprint && recovered.length" class="rounded-z bg-z-warning-container p-3 text-z-warning-on-container">
@@ -129,15 +118,6 @@ async function rescore() {
       </div>
       <Prompts v-else-if="showPrompt" :question="job.spec.question" :rp040="job.spec.rp040" :hide-image="verdict?.kind === 'pompeii'" />
     </section>
-    <div v-if="error" role="alert" class="rounded-z bg-z-error-container p-3 text-z-error-on-container">
-      {{ error }}
-      <ZButton variant="link" type="primary" @click="load">
-        重新读取
-      </ZButton>
-    </div>
-    <div v-else-if="job.slot !== null && !report" role="status">
-      正在读取报告…
-    </div>
     <div v-if="report?.fingerprint" class="border-t border-z-split pt-4">
       <FingerprintPanel :analysis="report.fingerprint" />
     </div>

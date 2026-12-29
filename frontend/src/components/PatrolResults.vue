@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { Health, PatrolRow } from '../patrol'
-import type { Account } from '../types'
+import type { Health, PatrolFilter, PatrolRow } from '../patrol'
 import { ZButton, ZCard, ZCheckbox, ZEmpty, ZInput, ZPagination, ZSegmented, ZSelect } from '@codex-proxy/ui'
 import { Check, CircleAlert, RotateCcw, Search, X } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { api } from '../api'
+import { useQuery } from '../composables/useQuery'
 import { useDesk } from '../desk'
 import { efforts, formatTime, questionLabel } from '../display'
 import { isAlarm, isRunning, states, tone } from '../patrol'
@@ -23,25 +24,42 @@ const options = computed(() => [
   { label: '全部计划', value: 0 },
   ...patrol.data.plans.map(plan => ({ label: plan.config.name, value: plan.id })),
 ])
-const target = computed(() => patrol.badges.get(accountId.value)?.member.account.name
-  ?? patrol.data.history.find(e => e.job.account.id === accountId.value)?.job.account.name ?? accountId.value)
-function match(id: number, account: Account, state: Health) {
-  const query = search.value.trim().toLowerCase()
-  return (!planId.value || id === planId.value)
-    && (!alarms.value || isAlarm(state))
-    && (!accountId.value || accountId.value === account.id)
-    && (!query || [account.id, account.name].some(s => s.toLowerCase().includes(query)))
-}
-const rows = computed(() => patrol.rows.filter(r => match(r.plan.id, r.member.account, r.health)))
-const records = computed(() => patrol.data.history.filter(e => match(e.job.patrolId!, e.job.account, e.health)))
-const jobs = computed(() => records.value.map(e => e.job))
-const total = computed(() => tab.value === 'accounts'
-  ? rows.value.length
-  : records.value.length)
-const start = computed(() => (page.value - 1) * pageSize.value)
-const visible = computed(() => rows.value.slice(start.value, start.value + pageSize.value))
-const history = computed(() => records.value.slice(start.value, start.value + pageSize.value))
-const byId = computed(() => new Map(patrol.data.history.map(e => [e.job.id, e.job])))
+const filter = computed<PatrolFilter>(() => ({
+  page: page.value,
+  pageSize: pageSize.value,
+  keyword: search.value.trim(),
+  alarms: alarms.value,
+  planId: planId.value || undefined,
+  accountId: accountId.value || undefined,
+}))
+const active = computed(() => desk.canRead && desk.page === 'patrol')
+const members = useQuery(() => active.value && tab.value === 'accounts'
+  ? [
+      desk.epoch,
+      [desk.versions?.members, desk.versions?.patrolHistory],
+      filter.value,
+    ]
+  : undefined, () => api.members(filter.value), 60)
+const archive = useQuery(() => active.value && tab.value === 'history'
+  ? [desk.epoch, desk.versions?.patrolHistory, filter.value]
+  : undefined, () => api.patrolHistory(filter.value), 60)
+const currentQuery = computed(() => tab.value === 'accounts'
+  ? members
+  : archive)
+const total = computed(() => currentQuery.value.data.value?.total ?? 0)
+const error = computed(() => currentQuery.value.error.value)
+const loading = computed(() => currentQuery.value.loading.value)
+const visible = computed(() => (members.data.value?.items ?? []).flatMap((item) => {
+  const plan = patrol.data.plans.find(p => p.id === item.planId)
+  if (!plan)
+    return []
+  return [
+    { ...item, plan, health: (item.member.recent[0] ?? 'pending') as Health },
+  ]
+}))
+const history = computed(() => archive.data.value?.items ?? [])
+const target = computed(() => desk.accounts.find(a => a.id === accountId.value)?.name
+  ?? history.value.find(e => e.job.account.id === accountId.value)?.job.account.name ?? accountId.value)
 
 function focusResults() {
   anchor.value?.scrollIntoView({ block: 'start' })
@@ -59,14 +77,6 @@ async function show(id = 0, account = '', onlyAlarms = false) {
   focusResults()
 }
 
-function latest(row: PatrolRow) {
-  const job = byId.value.get(row.member.lastId ?? -1)
-  if (job) {
-    desk.openReport(job, patrol.data.history.filter(e => e.job.patrolId === row.plan.id
-      && e.job.account.id === row.member.account.id).map(e => e.job))
-  }
-}
-
 function current(row: PatrolRow) {
   return desk.occupied.get(row.member.account.id)?.patrolId === row.plan.id
 }
@@ -78,17 +88,22 @@ watch([
   alarms,
   pageSize,
 ], () => page.value = 1)
-watch(total, value => page.value = Math.max(1, Math.min(page.value, Math.ceil(value / pageSize.value))))
+watch(() => currentQuery.value.data.value, (data) => {
+  if (data)
+    page.value = Math.max(1, Math.min(page.value, Math.ceil(data.total / pageSize.value)))
+})
 watch(options, (list) => {
   if (!list.some(item => item.value === planId.value))
     planId.value = 0
 })
-onMounted(() => {
-  if (desk.patrolAccount) {
+function focusAccount() {
+  if (desk.page === 'patrol' && desk.patrolAccount) {
     void show(0, desk.patrolAccount)
     desk.patrolAccount = undefined
   }
-})
+}
+onMounted(focusAccount)
+watch(() => [desk.page, desk.patrolAccount], focusAccount)
 defineExpose({ show })
 </script>
 
@@ -115,8 +130,17 @@ defineExpose({ show })
         <span class="truncate">{{ target }}</span><X :size="13" />
       </button>
     </div>
+    <p v-if="error" role="alert" class="text-z-sm text-z-error-text">
+      {{ error }}
+      <ZButton size="small" @click="currentQuery.reload()">
+        重试
+      </ZButton>
+    </p>
+    <p v-else-if="loading && !total" role="status">
+      正在读取巡检结果…
+    </p>
     <ZEmpty
-      v-if="!total" :title="alarms ? '没有符合条件的异常' : '暂无匹配结果'" surface="none" size="small"
+      v-else-if="!total" :title="alarms ? '没有符合条件的异常' : '暂无匹配结果'" surface="none" size="small"
       :description="tab === 'history' ? '完成巡检后可在此查看结果和报告' : '按计划选择账号，或修改筛选条件'"
     />
     <div v-else class="min-w-0">
@@ -151,8 +175,8 @@ defineExpose({ show })
           </div>
           <button
             type="button" class="min-w-0 text-left enabled:hover:text-z-primary-text"
-            :disabled="!byId.has(row.member.lastId ?? -1)" :aria-label="`查看 ${row.member.account.name} 的最近巡检报告`"
-            :title="row.member.summary" @click="latest(row)"
+            :disabled="!row.orderedIds.includes(row.member.lastId ?? -1)" :aria-label="`查看 ${row.member.account.name} 的最近巡检报告`"
+            :title="row.member.summary" @click="desk.openReport(row.member.lastId ?? -1, row.orderedIds)"
           >
             <span class="block truncate font-emphasis">{{ row.member.summary || '尚未巡检' }}</span>
             <span v-if="row.member.lastAt" class="sub">{{ formatTime(row.member.lastAt) }}</span>
@@ -185,7 +209,7 @@ defineExpose({ show })
             <span class="block truncate font-emphasis" :title="entry.job.summary">{{ entry.job.summary }}</span>
             <span class="sub">{{ formatTime(entry.job.finishedAt, true) }}</span>
           </div>
-          <ZButton size="small" type="primary" variant="link" aria-haspopup="dialog" @click="desk.openReport(entry.job, jobs)">
+          <ZButton size="small" type="primary" variant="link" aria-haspopup="dialog" @click="desk.openReport(entry.job.id, archive.data.value?.orderedIds ?? [])">
             查看报告
           </ZButton>
         </div>

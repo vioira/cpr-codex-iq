@@ -13,6 +13,7 @@ const page = await browser.newPage({
 })
 await page.context().addCookies(api.cookies)
 await mkdir('artifacts/screenshots', { recursive: true })
+const requests = api.monitor(page)
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
 page.setDefaultTimeout(15000)
@@ -85,6 +86,8 @@ try {
   await button('确认复测').click()
   await ui.getByText('疑似降智', { exact: true }).waitFor()
   await shot('patrol')
+  assert.ok(requests.includes('v2/patrol/plans') && requests.includes('v2/patrol/members'))
+  assert.ok(!requests.includes('v2/patrol/history'), '成员页不应读取巡检历史')
   await button('查看异常账号').click()
   assert.equal(await button('复测 白露 · 日常').count(), 0)
   await mock({ wrong: '' })
@@ -125,6 +128,8 @@ try {
   await button('确认删除').click()
   await ui.getByText('还没有巡检计划').waitFor()
   assert.equal((await api('patrol')).plans.length, 0)
+  assert.ok(requests.includes('v2/patrol/history'))
+  assert.deepEqual(requests.filter(p => !p.startsWith('v2/')), [])
   assert.deepEqual(errors, [])
   console.log('✓ 巡检计划创建与启停、连续异常和复测恢复、首页标识、报告、窄屏适配')
 }

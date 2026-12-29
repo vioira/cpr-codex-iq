@@ -66,7 +66,7 @@ async function openRepository(event: MouseEvent) {
     <main class="grid min-w-0 gap-4 font-sans text-z-text">
       <div v-if="desk.syncError || desk.actionError" class="flex flex-wrap items-center gap-2 rounded-z-lg bg-z-error-container px-3 py-2 text-z-error-on-container" role="alert">
         <span class="mr-auto wrap-anywhere">{{ desk.syncError || desk.actionError }}</span>
-        <ZButton v-if="desk.syncError" size="small" @click="desk.refresh()">
+        <ZButton v-if="desk.syncError" size="small" @click="desk.sync()">
           重新连接
         </ZButton>
         <ZButton v-else size="small" @click="desk.actionError = ''">
@@ -103,7 +103,7 @@ async function openRepository(event: MouseEvent) {
               队列与结果 <span v-if="desk.pending.length" class="count">{{ desk.pending.length }}</span>
             </ZButton>
             <ZButton id="view-patrol" :icon="Radar" aria-label="自动巡检" @click="desk.navigate('patrol')">
-              自动巡检<span v-if="desk.patrol.alarms" class="size-1.5 rounded-full bg-z-error" />
+              自动巡检<span v-if="desk.alarms" class="size-1.5 rounded-full bg-z-error" />
             </ZButton>
             <ZButton id="view-history" :icon="History" @click="desk.navigate('history')">
               全部记录
@@ -125,8 +125,10 @@ async function openRepository(event: MouseEvent) {
         </div>
         <Accounts :compact="compact" @show-queue="queue = { jobId: $event }" />
       </section>
-      <HistoryPage v-if="desk.page === 'history'" />
-      <PatrolPage v-if="desk.page === 'patrol'" />
+      <KeepAlive>
+        <HistoryPage v-if="desk.page === 'history'" />
+        <PatrolPage v-else-if="desk.page === 'patrol'" />
+      </KeepAlive>
     </main>
     <ZDialog v-if="queue" title="队列与结果" width="30rem" :model-value="true" :draggable="false" @closed="queue = undefined">
       <QueuePanel :job-id="queue.jobId" />

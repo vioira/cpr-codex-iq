@@ -117,7 +117,7 @@ const spec: Spec = {
   clientKeyId: 'key-a',
 }
 
-test('按账号 ID 分组，最近结果和同配置记录保持归档顺序，失败也可回看', () => {
+test('按账号 ID 分组，改名保留记录、重名不合并，失败也可回看', () => {
   const latest = {
     id: 1,
     account: { id: 'first', name: '重名' },
@@ -132,38 +132,33 @@ test('按账号 ID 分组，最近结果和同配置记录保持归档顺序，�
   const map = historyByAccount([
     latest,
     other,
-    { ...latest, id: 3, status: 'completed' },
-  ], spec)
+    {
+      ...latest,
+      id: 3,
+      account: { id: 'first', name: '改名前' },
+      status: 'completed',
+    },
+  ], spec.question)
   assert.equal(map.size, 2)
   assert.equal(map.get('first')?.matching[0], latest)
   assert.deepEqual(map.get('first')?.matching.map(j => j.id), [1, 3])
   assert.equal(map.get('second')?.all[0], other)
-  assert.equal(historyByAccount([], spec).size, 0)
+  assert.equal(historyByAccount([], spec.question).size, 0)
 })
 
-test('主表合并不同密钥的运行结果，切换到未使用过的密钥也保持归档顺序', () => {
-  const latest = {
-    id: 2,
-    account: ready,
-    spec: { ...spec, clientKeyId: 'key-b' },
-  } as Job
-  const history = [
-    latest,
-    { ...latest, id: 1, spec },
-  ]
-  for (const clientKeyId of ['key-a', 'key-b', 'key-c']) {
-    const group = historyByAccount(history, { ...spec, clientKeyId }).get(ready.id)
-    assert.deepEqual(group?.matching, history)
-  }
-})
-
-test('主表按题目、模型、推理强度与庞贝题图联动，展开后保留其他配置', () => {
+test('同题跨模型、推理强度、题图和密钥保留归档顺序，展开后可看所有题目', () => {
   const changes: Partial<Spec>[] = [
-    { question: 'pelican' },
+    { question: 'pompeii', rp040: true, effort: 'high' },
     { model: 'model-b' },
     { effort: 'xhigh' },
-    { question: 'pompeii', rp040: true },
-    { question: 'pompeii' },
+    {
+      question: 'pompeii',
+      rp040: false,
+      effort: 'xhigh',
+      model: 'model-b',
+      clientKeyId: 'key-b',
+    },
+    { clientKeyId: 'key-b' },
     { question: 'fingerprint' },
     {},
   ]
@@ -175,12 +170,12 @@ test('主表按题目、模型、推理强度与庞贝题图联动，展开后�
       ...change,
     },
   } as Job))
-  for (const job of history) {
-    const group = historyByAccount(history, job.spec).get(ready.id)
-    assert.deepEqual(group?.all, history)
-    assert.deepEqual(group?.matching, [job])
-  }
-  assert.deepEqual(historyByAccount(history, { ...spec, effort: 'auto' }).get(ready.id)?.matching, [])
+  const group = (question: Spec['question']) => historyByAccount(history, question).get(ready.id)
+  assert.deepEqual(group('pompeii')?.all, history)
+  assert.deepEqual(group('pompeii')?.matching.map(j => j.id), [0, 3])
+  assert.deepEqual(group('candy')?.matching.map(j => j.id), [1, 2, 4, 6])
+  assert.deepEqual(group('fingerprint')?.matching.map(j => j.id), [5])
+  assert.deepEqual(group('pelican')?.matching, [])
 })
 
 test('SVG 可使用本地渐变和引用', () => {

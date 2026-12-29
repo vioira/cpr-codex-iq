@@ -44,8 +44,23 @@ pub(super) enum Change {
     },
 }
 
-pub(super) fn overview(ledger: &Ledger) -> ResultBody {
-    let patrol = &ledger.patrol;
+pub(super) fn command(path: &str, body: &[u8]) -> Result<Change, Problem> {
+    let action = match path {
+        "v2/patrol/plans/save" => "save",
+        "v2/patrol/plans/enable" => "setEnabled",
+        "v2/patrol/plans/delete" => "delete",
+        "v2/patrol/runs/start" => "run",
+        "v2/patrol/runs/stop" => "stop",
+        _ => return Err(Problem(404, "未知巡检操作".into())),
+    };
+    let mut object: serde_json::Map<String, serde_json::Value> = super::decode(body)?;
+    if object.insert("action".into(), json!(action)).is_some() {
+        return Err(bad("巡检操作由请求路径指定"));
+    }
+    serde_json::from_value(object.into()).map_err(|_| bad("请检查巡检参数"))
+}
+
+pub(super) fn overview(patrol: &crate::patrol::Patrol) -> ResultBody {
     let now = now_ms();
     let plans: Vec<_> = patrol
         .plans

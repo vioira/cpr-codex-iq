@@ -501,3 +501,57 @@ fn history_and_rosters_are_bounded_independently_of_plan_size() {
     assert!(serde_json::to_vec(&members[..100]).unwrap().len() < 256 * 1024);
     assert!(serde_json::to_vec(&members).unwrap().len() < 1024 * 1024);
 }
+
+#[test]
+fn snapshots_share_untouched_plans_and_badges_favor_alarms_across_plans() {
+    let views = crate::views::Views::default();
+    let mut ledger = patrol(config(), &["a", "b"]);
+    ledger
+        .patrol
+        .plans
+        .push(Plan::new(2, 1, config(), accounts(&["a"]), NOW));
+    let first = &mut Arc::make_mut(&mut ledger.patrol.plans[0].members)[0];
+    first.recent.push_front(Health::Degraded);
+    first.last_at = Some(NOW);
+    let second = &mut Arc::make_mut(&mut ledger.patrol.plans[1].members)[0];
+    second.recent.push_front(Health::Normal);
+    second.last_at = Some(NOW + 1);
+    ledger.patrol.revision = 1;
+    let before = views.publish(&ledger, 3);
+    assert_eq!(before.patrol.stats.total, 2);
+    assert_eq!(before.patrol.stats.alarms, 1);
+    assert_eq!(before.patrol.stats.pending, 1);
+    assert_eq!(before.patrol.badges["a"].plan_id, 1);
+
+    Arc::make_mut(&mut ledger.patrol.plans[0].members)[0]
+        .recent
+        .push_front(Health::Recovered);
+    ledger.patrol.revision += 1;
+    let after = views.publish(&ledger, 4);
+    assert_eq!(before.patrol.badges["a"].health, Some(Health::Degraded));
+    assert_eq!(after.patrol.badges["a"].plan_id, 2);
+    assert_eq!(after.patrol.stats.alarms, 0);
+    assert_eq!(after.patrol.stats.normal, 1);
+    assert_ne!(before.versions.badges, after.versions.badges);
+    assert_ne!(before.versions.members, after.versions.members);
+    assert_eq!(before.versions.history, after.versions.history);
+    assert_eq!(
+        before.versions.patrol_history,
+        after.versions.patrol_history
+    );
+    let shared = |i: usize| {
+        Arc::ptr_eq(
+            &before.patrol.source.plans[i].members,
+            &after.patrol.source.plans[i].members,
+        )
+    };
+    assert!(!shared(0));
+    assert!(shared(1));
+
+    ledger.patrol.plans[1].enabled = true;
+    ledger.patrol.revision += 1;
+    let enabled = views.publish(&ledger, 5);
+    assert_ne!(after.versions.plans, enabled.versions.plans);
+    assert_eq!(after.versions.members, enabled.versions.members);
+    assert_eq!(after.versions.badges, enabled.versions.badges);
+}

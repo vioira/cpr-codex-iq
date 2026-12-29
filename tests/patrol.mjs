@@ -1,6 +1,7 @@
 // 只使用 tests/host.mjs 创建的本地模拟账号。定时测试在没有浏览器的情况下等待维护循环唤醒。
 import assert from 'node:assert/strict'
 import { eventually, mock } from './host.mjs'
+import { verifyPatrolViews } from './management.mjs'
 
 export async function verifyPatrol(api, checkTimer) {
   const overview = () => api('patrol')
@@ -58,6 +59,7 @@ export async function verifyPatrol(api, checkTimer) {
   a = await done(a.id)
   assert.equal(a.last.alarms, 1)
   assert.equal((await overview()).history[0].health, 'degraded')
+  await verifyPatrolViews(api, a, cfg)
   await mock({ wrong: '' })
   await change(a, 'run', { accountId: api.ids[0] })
   a = await done(a.id)

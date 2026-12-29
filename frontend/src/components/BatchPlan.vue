@@ -12,7 +12,7 @@ const desk = useDesk()
 const list = useTemplateRef('list')
 const folded = ref(false)
 const submitting = computed(() => desk.busy === 'submit')
-const slots = computed(() => desk.snapshot?.paused
+const slots = computed(() => desk.queue?.paused
   ? 0
   : Math.max(0, desk.concurrency - desk.pending.length))
 
@@ -74,7 +74,7 @@ async function remove(index?: number) {
     </div>
     <h3 v-if="!compact" class="flex items-center gap-2 font-bold">
       启动顺序
-      <span v-if="desk.snapshot?.paused" class="text-z-sm font-normal text-z-warning-text">队列已暂停</span>
+      <span v-if="desk.queue?.paused" class="text-z-sm font-normal text-z-warning-text">队列已暂停</span>
     </h3>
     <ol v-show="!compact || !folded" id="batch-order" ref="list" class="cp-scrollbar mt-1 min-h-0 flex-1 overflow-y-auto" aria-label="启动顺序">
       <li v-for="(a, i) in desk.selectedAccounts" :key="a.id" class="flex items-center gap-2 py-2">

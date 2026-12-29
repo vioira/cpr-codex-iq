@@ -18,7 +18,7 @@ const keyOptions = computed(() => desk.keys.map(k => ({
     : '',
 })))
 const models = computed(() => desk.models.map(value => ({ label: value, value })))
-const parallelOptions = computed(() => Array.from({ length: desk.snapshot?.maxConcurrency ?? 5 }, (_, index) => ({
+const parallelOptions = computed(() => Array.from({ length: desk.limits?.maxConcurrency ?? 5 }, (_, index) => ({
   label: String(index + 1),
   value: String(index + 1),
 })))
@@ -56,7 +56,7 @@ const puzzleOptions = [
         <span id="concurrency-label" title="对所有批次即时生效，调低并行数不会中断已启动的测试">队列并行数</span>
         <ZSegmented
           aria-labelledby="concurrency-label" :options="parallelOptions" :model-value="String(desk.concurrency)"
-          :disabled="!desk.snapshot || !!desk.busy || !!desk.syncError"
+          :disabled="!desk.queue || !!desk.busy || !!desk.syncError"
           @update:model-value="desk.control({ action: 'setConcurrency', concurrency: Number($event) })"
         />
       </div>
@@ -79,7 +79,7 @@ const puzzleOptions = [
       </template>
       <p v-if="desk.effort === 'persistent'" class="text-z-sm text-z-text-secondary" role="status">
         持续推理需模型和上游支持，可能消耗更多额度。
-        <span v-if="desk.snapshot?.roundLimitMinutes" class="inline-block">单轮测试仍限 {{ desk.snapshot.roundLimitMinutes }} 分钟。</span>
+        <span v-if="desk.limits?.roundLimitMinutes" class="inline-block">单轮测试仍限 {{ desk.limits.roundLimitMinutes }} 分钟。</span>
       </p>
     </div>
     <Prompts v-if="desk.showPrompts" :question="desk.question" :rp040="desk.spec.rp040" />

@@ -5,6 +5,7 @@ use crate::{
     exam::Report,
     gateway::{call, invalid},
     patrol::{MAX_MEMBERS, Member, Patrol, Plan},
+    views::Views,
 };
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
@@ -15,7 +16,6 @@ use gateway_plugin_sdk::{
     client::HostClient,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::sync::{Arc, Mutex};
 
 const NAMESPACE: &str = "evaluation";
 const PATROL: &str = "patrol";
@@ -28,32 +28,7 @@ struct Rows<T> {
     rows: T,
 }
 
-// 每个插件实例独享。主索引始终从宿主读取，只有索引指向同一快照时才复用名单。
-#[derive(Default)]
-pub struct PatrolCache(Mutex<Option<Arc<Patrol>>>);
-
-impl PatrolCache {
-    fn get(&self, index: &Patrol) -> Option<Arc<Patrol>> {
-        self.0
-            .lock()
-            .ok()?
-            .as_ref()
-            .filter(|p| {
-                p.revision == index.revision
-                    && p.slots == index.slots
-                    && p.history_version == index.history_version
-            })
-            .cloned()
-    }
-
-    fn put(&self, patrol: &Patrol) {
-        if let Ok(mut cache) = self.0.lock() {
-            *cache = Some(Arc::new(patrol.clone()));
-        }
-    }
-}
-
-pub struct Store<'a>(pub &'a HostClient, pub &'a PatrolCache);
+pub struct Store<'a>(pub &'a HostClient, pub &'a Views);
 
 impl Store<'_> {
     async fn read(&self, namespace: &str, key: &str) -> Result<Option<StateRecord>, PluginFault> {
@@ -116,13 +91,23 @@ impl Store<'_> {
     }
 
     pub async fn load(&self) -> Result<(Ledger, Option<u64>), PluginFault> {
-        let (mut ledger, version) = self.index().await?;
+        let (ledger, version) = self.index().await?;
+        self.load_index(ledger, version).await
+    }
+
+    pub async fn load_index(
+        &self,
+        mut ledger: Ledger,
+        version: Option<u64>,
+    ) -> Result<(Ledger, Option<u64>), PluginFault> {
+        if self.1.get().is_none() {
+            self.1.prime(&ledger, version.unwrap_or(0));
+        }
         let patrol = &mut ledger.patrol;
-        if let Some(snapshot) = self.1.get(patrol) {
-            *patrol = (*snapshot).clone();
+        if let Some(snapshot) = self.1.patrol(patrol) {
+            *patrol = snapshot.source.clone();
         } else {
             self.hydrate(patrol).await?;
-            self.1.put(patrol);
         }
         // 只有批次与成员均可追溯时才允许继续调度或按中断归档。
         for job in &ledger.pending {
@@ -138,6 +123,7 @@ impl Store<'_> {
                 return Err(invalid());
             }
         }
+        self.1.publish(&ledger, version.unwrap_or(0));
         Ok((ledger, version))
     }
 
@@ -158,7 +144,7 @@ impl Store<'_> {
             for (i, side) in plan.member_pages.iter().enumerate() {
                 let key = format!("plan-{slot}-{}-{i}", u8::from(*side));
                 let page: Rows<Vec<Member>> = self.patrol_value(&key).await?;
-                plan.members.extend(page.rows);
+                std::sync::Arc::make_mut(&mut plan.members).extend(page.rows);
             }
             if plan.members.len() != plan.count {
                 return Err(invalid());
@@ -175,7 +161,7 @@ impl Store<'_> {
     // 每个计划独立切换，调度或完成一个账号时不重写其他计划；计划槽位可复用。
     async fn stage_patrol(&self, patrol: &mut Patrol) -> Result<(), PluginFault> {
         let mut changed = false;
-        let snapshot = self.1.get(patrol);
+        let snapshot = self.1.patrol(patrol);
         for (slot, rev) in patrol.slots.iter_mut().enumerate() {
             let Some(plan) = patrol.plans.iter_mut().find(|plan| plan.slot == slot) else {
                 changed |= *rev != 0;
@@ -191,7 +177,7 @@ impl Store<'_> {
             *rev += 1;
             let key = format!("plan-{slot}-{}", *rev % 2);
             // 更新一个账号只重写所在的 100 人分页。其余页仍指向已提交的槽位。
-            let previous = snapshot.as_ref().and_then(|p| p.plan(plan.id));
+            let previous = snapshot.as_ref().and_then(|p| p.source.plan(plan.id));
             plan.member_pages.resize(plan.count.div_ceil(PAGE), false);
             for (i, rows) in plan.members.chunks(PAGE).enumerate() {
                 let start = i * PAGE;
@@ -239,12 +225,12 @@ impl Store<'_> {
         ledger: &mut Ledger,
         version: Option<u64>,
     ) -> Result<u64, PluginFault> {
-        let before = ledger.patrol.revision;
         self.stage_patrol(&mut ledger.patrol).await?;
-        let saved = self.save(NAMESPACE, INDEX, ledger, version).await?;
-        if ledger.patrol.revision != before {
-            self.1.put(&ledger.patrol);
-        }
+        let saved = self
+            .save(NAMESPACE, INDEX, ledger, version)
+            .await
+            .inspect_err(|_| self.1.checked(false))?;
+        self.1.publish(ledger, saved);
         Ok(saved)
     }
 

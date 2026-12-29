@@ -186,7 +186,7 @@ impl Account {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
     pub input: Option<u64>,
@@ -194,7 +194,7 @@ pub struct Tokens {
     pub reasoning: Option<u64>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: u64,

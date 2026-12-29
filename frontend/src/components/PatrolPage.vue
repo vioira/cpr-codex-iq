@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { Member, PatrolAction, Plan } from '../patrol'
+import type { Member, PatrolAction, Plan, PlanDetail } from '../patrol'
 import { ZButton, ZCard, ZDialog, ZEmpty, ZIconButton } from '@codex-proxy/ui'
 import { ArrowLeft, CalendarClock, CircleCheck, Clock3, ListChecks, Pause, Pencil, Play, Plus, Radar, Square, Trash2 } from '@lucide/vue'
 import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
+import { api, errorText } from '../api'
 import { useDesk } from '../desk'
 import { efforts, questionLabel, topics } from '../display'
 import { estimate, isRunning, pendingCount, planTime, scheduleLabel, zoneLabel } from '../patrol'
@@ -20,7 +21,7 @@ const prompts = {
 } as const
 const desk = useDesk()
 const patrol = desk.patrol
-const editor = shallowRef<{ original?: Plan }>()
+const editor = shallowRef<{ original?: PlanDetail }>()
 const results = useTemplateRef('results')
 const saved = ref('')
 const confirm = shallowRef<{ op: Operation, plan: Plan, member?: Member }>()
@@ -32,27 +33,38 @@ const usage = computed(() => {
   return estimate(config.schedule, item.member ? 1 : count, topics[config.spec.question].calls, config.dailyLimit)
 })
 const stats = computed(() => {
-  const counts = { normal: 0, pending: 0, review: 0 }
-  for (const { health } of patrol.badges.values()) {
-    if (health === 'normal' || health === 'recovered')
-      counts.normal++
-    else if (health === 'watch' || health === 'review')
-      counts.review++
-    else if (health === 'pending')
-      counts.pending++
-  }
+  const counts = patrol.data.stats
   return [
-    { name: '巡检账号', value: patrol.badges.size },
+    { name: '巡检账号', value: counts.total },
     { name: '正常或已恢复', value: counts.normal, tone: 'text-z-success-text' },
     {
       name: '异常',
-      value: patrol.alarms,
-      tone: patrol.alarms ? 'text-z-error-text' : '',
+      value: counts.alarms,
+      tone: counts.alarms ? 'text-z-error-text' : '',
     },
     { name: '待观察或复核', value: counts.review },
     { name: '待巡检', value: counts.pending },
   ]
 })
+
+async function edit(id: number) {
+  if (patrol.busy)
+    return
+  patrol.busy = true
+  patrol.error = ''
+  saved.value = ''
+  try {
+    const original = await api.plan(id)
+    if (desk.page === 'patrol')
+      editor.value = { original }
+  }
+  catch (e) {
+    patrol.error = errorText(e)
+  }
+  finally {
+    patrol.busy = false
+  }
+}
 
 function keyName(plan: Plan) {
   return desk.keys.find(k => k.id === plan.config.spec.clientKeyId)?.name ?? '原密钥不可用'
@@ -118,21 +130,24 @@ async function closeEditor(id?: number) {
       </h1>
       <ZButton
         :icon="Plus" type="primary" size="small" :disabled="patrol.busy || patrol.loading || !!patrol.syncError || patrol.data.plans.length >= patrol.data.maxPlans"
-        @click="editor = {}; saved = ''"
+        @click="editor = {}; saved = ''; patrol.error = ''"
       >
         新建计划
       </ZButton>
     </header>
     <div v-if="patrol.syncError" role="alert" class="rounded-z bg-z-error-container p-3 text-z-error-on-container">
       {{ patrol.syncError }}
-      <ZButton size="small" @click="desk.sync()">
+      <ZButton size="small" @click="patrol.refresh()">
         刷新巡检
       </ZButton>
     </div>
+    <p v-if="patrol.error && !editor && !confirm" role="alert" class="text-z-sm text-z-error-text">
+      {{ patrol.error }}
+    </p>
     <p v-if="saved" role="status" class="flex items-center gap-2 rounded-z bg-z-success-container px-3 py-2 text-z-sm text-z-success-on-container">
       <CircleCheck :size="16" class="shrink-0" /> {{ saved }}
     </p>
-    <div v-if="desk.snapshot?.paused" class="flex flex-wrap items-center gap-2 rounded-z bg-z-warning-container p-3 text-z-sm text-z-warning-on-container">
+    <div v-if="desk.queue?.paused" class="flex flex-wrap items-center gap-2 rounded-z bg-z-warning-container p-3 text-z-sm text-z-warning-on-container">
       队列已暂停，巡检与手动测试将在继续后启动。
       <ZButton size="small" :disabled="!!desk.busy" @click="desk.control({ action: 'resume' })">
         继续队列
@@ -227,7 +242,7 @@ async function closeEditor(id?: number) {
             <ZButton class="mr-auto" size="small" variant="text" :icon="ListChecks" @click="results?.show(plan.id)">
               查看结果
             </ZButton>
-            <ZIconButton :aria-label="`编辑 ${plan.config.name}`" title="编辑计划" size="small" :disabled="patrol.busy || isRunning(plan)" @click="editor = { original: plan }; saved = ''">
+            <ZIconButton :aria-label="`编辑 ${plan.config.name}`" title="编辑计划" size="small" :disabled="patrol.busy || isRunning(plan)" @click="edit(plan.id)">
               <Pencil :size="15" />
             </ZIconButton>
             <ZIconButton :aria-label="`删除 ${plan.config.name}`" title="删除计划" size="small" :disabled="patrol.busy || isRunning(plan)" @click="request('delete', plan)">
@@ -237,7 +252,7 @@ async function closeEditor(id?: number) {
         </ZCard>
       </div>
     </template>
-    <PatrolResults v-if="patrol.data.plans.length || patrol.data.history.length" ref="results" @retest="request('retest', $event.plan, $event.member)" />
+    <PatrolResults v-if="patrol.data.plans.length || patrol.data.historyCount" ref="results" @retest="request('retest', $event.plan, $event.member)" />
     <ZDialog
       v-if="confirm" :title="prompts[confirm.op][0]" :model-value="true" width="30rem" :draggable="false"
       :before-close="() => !patrol.busy" @closed="confirm = undefined"

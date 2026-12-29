@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { AccountFilter } from '../selection'
-import { ZButton, ZCard, ZCheckbox, ZEmpty, ZIconButton, ZInput } from '@codex-proxy/ui'
+import { ZButton, ZCard, ZCheckbox, ZEmpty, ZIconButton, ZInput, ZPopover } from '@codex-proxy/ui'
 import { ChevronRight, ChevronUp, CircleHelp, History, Layers, ListPlus, LoaderCircle, Play, Radar, RefreshCw, Search, Users } from '@lucide/vue'
 import { computed, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
+import { useAccounts } from '../composables/useAccounts'
 import { useDesk } from '../desk'
-import { efforts, questionLabel, topics } from '../display'
-import { accountGroups, historyByAccount, permitted, selectionRange, toggleSelection } from '../selection'
+import { questionLabel, topics } from '../display'
+import { accountGroups, permitted, selectionRange, toggleSelection } from '../selection'
 import AccountRow from './AccountRow.vue'
 import BatchConfirm from './BatchConfirm.vue'
 import BatchPlan from './BatchPlan.vue'
@@ -30,23 +31,42 @@ const count = computed(() => desk.selection.length)
 const selected = computed(() => new Map(desk.selection.map((id, i) => [id, i + 1])))
 const multiple = computed(() => count.value > 1)
 const queued = computed(() => desk.pending.filter(j => j.status === 'queued').length)
-const records = computed(() => historyByAccount(desk.history, desk.spec))
+const resultHint = computed(() => `同一账号的「${topics[desk.question].name}」记录按完成时间从新到旧排列，不限模型、推理强度、题图和密钥。`)
 const runningId = ref<string>()
 const expanded = ref<string>()
 const groups = computed(() => accountGroups(desk.accounts, search.value, desk.occupied, selected.value))
 const visible = computed(() => groups.value[filter.value])
 const available = computed(() => visible.value.filter(a => permitted(a, desk.occupied)).map(a => a.id))
 const rows = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const { records, summaryError, reloadSummaries } = useAccounts(rows)
 const pages = computed(() => Math.ceil(visible.value.length / pageSize))
 const remaining = computed(() => Math.max(0, desk.capacity - count.value))
 const checked = computed(() => available.value.filter(id => selected.value.has(id)).length)
-const allChecked = computed(() => checked.value > 0 && checked.value === available.value.length)
+const partial = computed(() => desk.catalogMore && filter.value !== 'selected')
+const allChecked = computed(() => !partial.value && checked.value > 0 && checked.value === available.value.length)
 const atLimit = computed(() => !remaining.value && checked.value > 0 && !allChecked.value)
 const bulkLabel = computed(() => atLimit.value || allChecked.value
   ? `取消勾选 (${checked.value})`
-  : `${search.value ? '全选匹配' : '全选可用'} (${Math.min(available.value.length, checked.value + remaining.value)})`)
+  : partial.value
+    ? `全选可用 (最多 ${checked.value + remaining.value})`
+    : `${search.value ? '全选匹配' : '全选可用'} (${Math.min(available.value.length, checked.value + remaining.value)})`)
 const submitting = computed(() => desk.busy === 'submit')
 let anchor: string | undefined
+
+// 默认列表只在翻过已加载的末页时续读。全文搜索和跨目录筛选需要完整范围。
+const needsAll = computed(() => partial.value && (!!search.value.trim() || filter.value !== 'all'))
+watch([
+  () => desk.canRead && desk.page === 'home',
+  needsAll,
+  search,
+  filter,
+  () => desk.pagingBusy || !!desk.pagingError,
+], ([active, needed, , , busy], _, cleanup) => {
+  if (!active || !needed || busy)
+    return
+  const timer = window.setTimeout(() => void desk.moreAccounts(true), 160)
+  cleanup(() => window.clearTimeout(timer))
+})
 
 watch([
   search,
@@ -83,6 +103,20 @@ function toggle(ids: string[], value: boolean) {
   anchor = undefined
 }
 
+async function toggleAll(value: boolean) {
+  if (!value || atLimit.value) {
+    toggle(available.value, false)
+    return
+  }
+  if (partial.value && available.value.length - checked.value < remaining.value) {
+    const query = search.value
+    const mode = filter.value
+    if (!await desk.moreAccounts(true) || query !== search.value || mode !== filter.value || submitting.value)
+      return
+  }
+  toggle(available.value, true)
+}
+
 function toggleRow(id: string, value: boolean, range: boolean) {
   toggle(range
     ? selectionRange(available.value, anchor, id)
@@ -96,7 +130,9 @@ function resetFilters() {
 }
 
 async function changePage(next: number) {
-  page.value = next
+  if (next > pages.value && partial.value && !await desk.moreAccounts())
+    return
+  page.value = Math.max(1, Math.min(next, pages.value))
   await nextTick()
   // 窄屏上整页滚动，翻页后从新的一页首行开始，保留 Shift 连选的起点。
   list.value?.scrollIntoView({ block: 'start' })
@@ -130,9 +166,9 @@ async function submit(singleId?: string) {
         <h2 id="account-title" tabindex="-1" class="section-title shrink-0 outline-none">
           测试账号
         </h2>
-        <span v-if="desk.accounts.length" class="total rounded-z bg-z-fill-tertiary px-1.5 py-0.5 text-z-xs font-bold tabular-nums text-z-text-secondary">{{ desk.accounts.length }}</span>
-        <span v-if="!compact && desk.model" class="ml-1 truncate border-l border-z-border-secondary pl-3 text-z-sm text-z-text-secondary">
-          {{ desk.model }} · {{ efforts[desk.effort] }}
+        <span v-if="desk.accounts.length" class="total rounded-z bg-z-fill-tertiary px-1.5 py-0.5 text-z-xs font-bold tabular-nums text-z-text-secondary">{{ desk.accounts.length }}{{ desk.catalogMore ? '+' : '' }}</span>
+        <span v-if="!compact" class="ml-1 truncate border-l border-z-border-secondary pl-3 text-z-sm text-z-text-secondary">
+          {{ topics[desk.question].name }} · 显示所有配置的记录
         </span>
         <div class="ml-auto w-58 min-w-0">
           <ZInput
@@ -151,7 +187,7 @@ async function submit(singleId?: string) {
             v-for="(label, key) in filters" :key="key" type="button" :aria-pressed="filter === key"
             class="inline-flex min-h-8 items-center gap-1.5 rounded-z px-2.5 font-emphasis hover:bg-z-fill-tertiary" @click="filter = key"
           >
-            {{ label }} <span class="text-z-xs tabular-nums">{{ groups[key].length }}</span>
+            {{ label }} <span class="text-z-xs tabular-nums">{{ groups[key].length }}{{ desk.catalogMore && key !== 'selected' ? '+' : '' }}</span>
           </button>
         </div>
         <div v-if="!compact" class="ml-auto flex shrink-0 items-center gap-3">
@@ -159,7 +195,7 @@ async function submit(singleId?: string) {
             <kbd class="mr-1 rounded-z-sm border border-z-border-secondary px-1.5 py-0.5 font-sans">Shift</kbd> 连选
           </span>
           <ZButton id="view-patrol" variant="link" size="small" type="primary" :icon="Radar" aria-label="自动巡检" @click="desk.navigate('patrol')">
-            自动巡检 <span v-if="desk.patrol.alarms" class="rounded-z-sm bg-z-error-container px-1 text-z-xs text-z-error-on-container">{{ desk.patrol.alarms }}</span>
+            自动巡检 <span v-if="desk.alarms" class="rounded-z-sm bg-z-error-container px-1 text-z-xs text-z-error-on-container">{{ desk.alarms }}</span>
           </ZButton>
           <ZButton id="view-history" variant="link" size="small" type="primary" :icon="History" @click="desk.navigate('history')">
             全部记录 <ChevronRight :size="14" aria-hidden="true" />
@@ -180,6 +216,18 @@ async function submit(singleId?: string) {
       </div>
       <ZEmpty v-else-if="!desk.accounts.length" :icon="Users" title="没有 OpenAI 账号" description="请先在账号管理中添加账号，然后刷新" class="flex-1 content-center" />
       <template v-else>
+        <p v-if="desk.pagingError" role="alert" class="text-z-sm text-z-error-text">
+          部分账号未加载 · {{ desk.pagingError }}
+          <ZButton size="small" @click="desk.moreAccounts(needsAll)">
+            重试
+          </ZButton>
+        </p>
+        <p v-if="summaryError" role="alert" class="text-z-sm text-z-error-text">
+          近期结果和巡检标记暂时不可用 · {{ summaryError }}
+          <ZButton size="small" @click="reloadSummaries()">
+            重试
+          </ZButton>
+        </p>
         <p v-if="available.length - checked > remaining" class="mb-2 text-z-sm text-z-text-secondary">
           <template v-if="remaining">
             全选将按当前顺序再勾选 {{ remaining }} 个账号，保留先前选择
@@ -198,22 +246,36 @@ async function submit(singleId?: string) {
           <div class="account-columns sticky top-0 z-10 grid min-h-9 items-center rounded-z bg-z-bg-layout text-z-sm font-emphasis text-z-text-secondary">
             <ZCheckbox
               class="bulk" :model-value="allChecked" :indeterminate="checked > 0 && !allChecked"
-              :disabled="submitting || !available.length || (!checked && !remaining)"
-              :aria-label="bulkLabel" @update:model-value="toggle(available, $event && !atLimit)"
+              :disabled="submitting || desk.pagingBusy || (!available.length && !partial) || (!checked && !remaining)"
+              :aria-label="bulkLabel" @update:model-value="toggleAll"
             >
               <template #label>
                 <span :title="bulkLabel">账号与状态</span>
               </template>
             </ZCheckbox>
-            <span class="result-title truncate" :title="`${questionLabel(desk)} · 相同模型和推理强度，不限密钥`">本题最近结果</span>
-            <span class="recent-title flex items-center gap-1" title="显示相同题目、模型和推理强度下的记录，不限密钥，按完成时间从新到旧排列">
-              近 5 次 <CircleHelp :size="13" aria-hidden="true" />
-              <span class="direction ml-1 text-z-xs font-normal">新 → 旧</span>
-            </span>
+            <span class="result-title truncate" :title="resultHint">本题最近结果</span>
+            <ZPopover class="recent-title" role="tooltip" trigger="hover-click" placement="top" :show-after="300" :hide-after="50">
+              <template #reference="{ id, open }">
+                <button
+                  type="button" class="flex min-h-7 cursor-help items-center gap-1 rounded-z-sm hover:text-z-primary-text"
+                  aria-label="近 5 次记录说明" :aria-describedby="open ? id : undefined"
+                >
+                  近 5 次 <CircleHelp :size="13" aria-hidden="true" />
+                  <span class="direction ml-1 text-z-xs font-normal">新 → 旧</span>
+                </button>
+              </template>
+              <div class="max-w-[min(18rem,calc(100vw-2rem))] px-3 py-2.5 text-z-sm">
+                <p>{{ resultHint }}</p>
+                <p class="mt-1 text-z-text-secondary">
+                  悬停在结果上可查看该次测试的配置。
+                </p>
+              </div>
+            </ZPopover>
             <span class="text-center">{{ count ? '启动顺序' : '操作' }}</span>
           </div>
           <div v-if="!visible.length" class="grid justify-items-center gap-1 py-4 text-z-sm text-z-text-secondary">
-            <span>{{ filter === 'occupied' && !search ? '当前没有占用中的账号' : '没有符合条件的账号' }}</span>
+            <span v-if="needsAll">{{ desk.pagingError ? '已加载的账号中没有匹配项' : '正在查找其余账号…' }}</span>
+            <span v-else>{{ filter === 'occupied' && !search ? '当前没有占用中的账号' : '没有符合条件的账号' }}</span>
             <ZButton variant="link" type="primary" size="small" @click="resetFilters">
               显示全部账号
             </ZButton>
@@ -228,13 +290,13 @@ async function submit(singleId?: string) {
             @start="submit(a.id)"
           />
         </div>
-        <div v-if="pages > 1" class="mt-1 flex flex-wrap items-center justify-end gap-2 text-z-sm text-z-text-secondary">
-          <span class="mr-auto">共 {{ visible.length }} 个账号</span>
+        <div v-if="pages > 1 || partial" class="mt-1 flex flex-wrap items-center justify-end gap-2 text-z-sm text-z-text-secondary">
+          <span class="mr-auto" role="status">{{ desk.pagingBusy ? '正在加载更多账号…' : partial ? `已加载 ${visible.length} 个账号` : `共 ${visible.length} 个账号` }}</span>
           <ZButton size="small" :disabled="page <= 1" @click="changePage(page - 1)">
             上一页
           </ZButton>
-          <span class="tabular-nums">{{ page }} / {{ pages }}</span>
-          <ZButton size="small" :disabled="page >= pages" @click="changePage(page + 1)">
+          <span class="tabular-nums">{{ page }} / {{ Math.max(pages, 1) }}{{ partial ? '+' : '' }}</span>
+          <ZButton size="small" :disabled="desk.pagingBusy || (page >= pages && (!partial || needsAll))" @click="changePage(page + 1)">
             下一页
           </ZButton>
         </div>
@@ -245,9 +307,9 @@ async function submit(singleId?: string) {
           aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`" aria-haspopup="dialog" @click="emit('showQueue')"
         >
           <Layers :size="16" aria-hidden="true" /> 测试队列
-          <span v-if="desk.snapshot?.paused" class="rounded-z-sm bg-z-warning-container px-1.5 py-0.5 text-z-xs text-z-warning-on-container">已暂停 <template v-if="desk.pending.length">· {{ desk.pending.length }} 个</template></span>
+          <span v-if="desk.queue?.paused" class="rounded-z-sm bg-z-warning-container px-1.5 py-0.5 text-z-xs text-z-warning-on-container">已暂停 <template v-if="desk.pending.length">· {{ desk.pending.length }} 个</template></span>
           <span v-else-if="desk.pending.length" class="count">{{ desk.pending.length - queued }} 进行中 · {{ queued }} 排队</span>
-          <span v-else-if="desk.snapshot?.patrolActive" class="count">巡检中</span>
+          <span v-else-if="desk.queue?.patrolActive" class="count">巡检中</span>
           <span v-else class="rounded-z-sm bg-z-fill-alter px-1.5 py-0.5 text-z-xs font-emphasis text-z-text-secondary">
             {{ desk.loading ? '同步中' : '空闲' }}
           </span>
@@ -262,7 +324,7 @@ async function submit(singleId?: string) {
             </button>
           </template>
           <p class="text-z-sm text-z-text-secondary" role="status">
-            <template v-if="!desk.capacity && desk.snapshot">
+            <template v-if="!desk.capacity && desk.queue">
               队列已满
             </template>
             <template v-else-if="count">

@@ -30,16 +30,29 @@ export interface PatrolRun {
   error: string | null
 }
 
+export type PlanConfig = Omit<PatrolConfig, 'scope'> & { scope: { kind: 'all' | 'selected' } }
 export interface Plan {
   id: number
   version: number
-  updated: number
-  config: PatrolConfig
+  config: PlanConfig
   enabled: boolean
   nextAt: number | null
   count: number
   used: number
   last: PatrolRun | null
+}
+
+export interface PlanDetail extends Plan {
+  config: PatrolConfig
+}
+
+export interface PatrolFilter {
+  page: number
+  pageSize: number
+  keyword?: string
+  planId?: number
+  accountId?: string
+  alarms?: boolean
 }
 
 export type PatrolAction
@@ -81,11 +94,9 @@ export interface PatrolEntry {
 export interface Overview {
   revision: number
   plans: Plan[]
-  history: PatrolEntry[]
-  maxPlans: number
-  maxMembers: number
-  maxDaily: number
-  historyLimit: number
+  stats: { total: number, normal: number, alarms: number, review: number, pending: number }
+  historyCount: number
+  resetAt: number | null
 }
 
 export const weekdays = [
@@ -141,7 +152,7 @@ export function planTime(timestamp: number, offsetMinutes: number) {
   return new Date(timestamp + offsetMinutes * 60000).toISOString().slice(5, 16).replace('T', ' ')
 }
 
-export function scheduleLabel(config: PatrolConfig) {
+export function scheduleLabel(config: PlanConfig) {
   const s = config.schedule
   if (s.kind === 'interval')
     return `每 ${s.hours} 小时`

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { Job } from '../types'
+import type { Recent } from '../types'
 import { ZTag } from '@codex-proxy/ui'
 import { resultLabel, summaryTone } from '../display'
 
-defineProps<{ job: Job }>()
+defineProps<{ job: Recent }>()
 </script>
 
 <template>

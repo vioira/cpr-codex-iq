@@ -8,6 +8,7 @@ mod fingerprint;
 mod gateway;
 mod patrol;
 mod storage;
+mod views;
 mod worker;
 
 use gateway_plugin_sdk::{

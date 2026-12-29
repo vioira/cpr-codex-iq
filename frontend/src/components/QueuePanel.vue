@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import type { Action, Job } from '../types'
+import type { Action, Pending } from '../types'
 import { ZButton, ZEmpty, ZIconButton } from '@codex-proxy/ui'
 import { ChevronRight, History, Layers, LoaderCircle, Pause, Play, Square, X } from '@lucide/vue'
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { api } from '../api'
+import { useQuery } from '../composables/useQuery'
 import { useDesk } from '../desk'
 import { duration, efforts, jobTime, questionLabel, statuses, topics } from '../display'
 import ResultTag from './ResultTag.vue'
@@ -10,23 +12,27 @@ import ResultTag from './ResultTag.vue'
 defineProps<{ jobId?: number }>()
 const desk = useDesk()
 const list = useTemplateRef('list')
-const paused = computed(() => desk.snapshot?.paused ?? false)
-const patrolActive = computed(() => desk.snapshot?.patrolActive)
+const paused = computed(() => desk.queue?.paused ?? false)
+const patrolActive = computed(() => desk.queue?.patrolActive)
 const hasWork = computed(() => desk.pending.length > 0 || patrolActive.value)
-const waiting = computed(() => desk.patrol.rows.filter(row => row.member.waiting).length)
+const waiting = computed(() => desk.queue?.waiting ?? 0)
 const confirm = ref<{ action: Action, label: string }>()
 const queued = computed(() => desk.pending.filter(job => job.status === 'queued'))
 const active = computed(() => desk.pending.length - queued.value.length)
 const hasMultiple = computed(() => desk.pending[0]?.batch !== desk.pending.at(-1)?.batch)
-const latest = computed(() => desk.history.slice(0, desk.pending.length > 2
+const recent = useQuery(() => desk.canRead
+  ? [desk.epoch, desk.versions?.history]
+  : undefined, () => api.history({ pageSize: 4 }))
+const latest = computed(() => recent.data.value?.items.slice(0, desk.pending.length > 2
   ? 3
-  : 4))
-
+  : 4) ?? [])
+onUnmounted(() => desk.showProgress = false)
 onMounted(() => {
+  desk.showProgress = true
   list.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
 })
 
-function requestCancel(job: Job) {
+function requestCancel(job: Pending) {
   const action: Action = { action: 'cancel', id: job.id }
   if (job.status === 'queued') {
     void desk.control(action)
@@ -35,8 +41,8 @@ function requestCancel(job: Job) {
   confirm.value = { action, label: `停止「${job.account.name}」的测试？已提交的请求可能产生用量` }
 }
 
-function progressText(job: Job) {
-  const p = desk.snapshot?.progress.find(item => item.id === job.id)
+function progressText(job: Pending) {
+  const p = desk.progress.find(item => item.id === job.id)
   const pieces = [
     job.startedAt
       ? duration(desk.now - job.startedAt)
@@ -58,10 +64,10 @@ function cancelBatch(batch: number) {
   }
 }
 function cancelAll() {
-  if (!desk.snapshot)
+  if (!desk.queue)
     return
   confirm.value = {
-    action: { action: 'cancelAll', revision: desk.snapshot.revision },
+    action: { action: 'cancelAll', revision: desk.revision },
     label: patrolActive.value
       ? '停止全部手动测试和当前巡检，包括还未入队的账号？后续定时计划将保留，已发出的请求可能产生用量'
       : `停止队列中的全部 ${desk.pending.length} 个账号？已发出的请求可能产生用量`,
@@ -72,7 +78,7 @@ async function accept() {
   if (state && await desk.control(state.action))
     confirm.value = undefined
 }
-watch(() => desk.snapshot?.revision, () => {
+watch(() => desk.revision, () => {
   const action = confirm.value?.action
   if ((action?.action === 'cancel' && !desk.pending.some(j => j.id === action.id))
     || (action?.action === 'cancelBatch' && !desk.pending.some(j => j.batch === action.batch))
@@ -190,12 +196,21 @@ watch(() => desk.snapshot?.revision, () => {
           全部记录 <ChevronRight :size="14" aria-hidden="true" />
         </ZButton>
       </header>
-      <ZEmpty v-if="!latest.length" :icon="History" title="还没有测试记录" description="完成后可查看评分、用量与原始回答" surface="none" size="small" class="min-h-32 flex-1 content-center" />
+      <p v-if="recent.error.value" role="alert" class="text-z-sm text-z-error-text">
+        {{ recent.error.value }}
+        <ZButton size="small" @click="recent.reload()">
+          重试
+        </ZButton>
+      </p>
+      <p v-else-if="recent.loading.value && !latest.length" role="status">
+        正在读取最近结果…
+      </p>
+      <ZEmpty v-else-if="!latest.length" :icon="History" title="还没有测试记录" description="完成后可查看评分、用量与原始回答" surface="none" size="small" class="min-h-32 flex-1 content-center" />
       <div v-else class="flex flex-col">
         <button
           v-for="job in latest" :key="job.id" type="button"
           class="flex min-h-14 items-center gap-2 rounded-z px-1 py-1.5 text-left hover:bg-z-fill-alter"
-          aria-haspopup="dialog" @click="desk.openReport(job)"
+          aria-haspopup="dialog" @click="desk.openReport(job.id, recent.data.value?.orderedIds ?? [])"
         >
           <span class="flex size-8 shrink-0 items-center justify-center rounded-z" :class="topics[job.spec.question].tone">
             <component :is="topics[job.spec.question].icon" :size="17" aria-hidden="true" />

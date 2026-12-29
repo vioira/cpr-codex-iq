@@ -1,4 +1,4 @@
-import type { Choice, Effort, Job, Question, Status, Tokens } from './types'
+import type { Choice, ClientKey, Effort, Job, Question, Status, Tokens } from './types'
 import { Bird, Candy, Fingerprint, Puzzle } from '@lucide/vue'
 
 export const topics = {
@@ -39,6 +39,10 @@ export function accountSubtitle(account: Choice) {
     : `ID · ${account.id.slice(-8)}`
 }
 
+export function keyLabel(keys: ClientKey[], id: string) {
+  return keys.find(key => key.id === id)?.name || `ID · ${id.slice(-8)}`
+}
+
 export const efforts: Record<Effort, string> = {
   auto: '模型默认',
   none: '关闭',
@@ -73,7 +77,7 @@ export const statuses: Record<Status, string> = {
   interrupted: '已中断',
 }
 
-export function summaryTone(job: Job) {
+export function summaryTone(job: Pick<Job, 'status' | 'summary'>) {
   if (job.status === 'failed' || job.summary.startsWith('错误'))
     return 'danger'
   if (job.status === 'interrupted' || job.summary.startsWith('待人工'))
@@ -85,7 +89,7 @@ export function summaryTone(job: Job) {
   return 'primary'
 }
 
-export function resultLabel(job: Job) {
+export function resultLabel(job: Pick<Job, 'status' | 'summary'>) {
   return job.status === 'completed'
     ? job.summary
     : statuses[job.status]
@@ -119,7 +123,7 @@ export function duration(ms: number | null): string {
   return `${Math.floor(safe / 60000)} 分 ${Math.floor((safe % 60000) / 1000)} 秒`
 }
 
-export function jobTime(job: Job) {
+export function jobTime(job: Pick<Job, 'startedAt' | 'finishedAt'>) {
   return duration(job.startedAt && job.finishedAt
     ? job.finishedAt - job.startedAt
     : null)

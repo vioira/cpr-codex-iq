@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { connect, eventually, mock } from './host.mjs'
+import { verifyHistory, verifyWatch } from './management.mjs'
 import { verifyPatrol } from './patrol.mjs'
 
 const api = await connect(process.argv[2], process.argv[3])
@@ -35,6 +36,12 @@ const checkAccount = async () => {
 await api.setBlockedModels(3, ['gpt-5.4'])
 await eventually('账号模型限制生效', async () => (await checkAccount()).modelRestricted)
 await conflict(api.batch('fingerprint', [3]))
+const denied = api.batch('fingerprint', [3])
+assert.equal((await api.v2.http('queue/submit', denied)).status, 409)
+const access = await api.v2('accounts/access', {
+  clientKeyId: api.clientKeyId, model: denied.spec.model, accountIds: denied.accountIds,
+})
+assert.equal(access[0].modelRestricted, true)
 
 await configure({ delay: 40, hold: ['test-2'], wrong: 'test-2' })
 const request = api.batch('candy', [2, 0, 1], 'high')
@@ -42,7 +49,7 @@ const accepted = await Promise.all([submit(request), submit(request)])
 assert.equal(accepted[0].batch, accepted[1].batch)
 assert.deepEqual(accepted.map(r => r.duplicate).sort(), [false, true])
 await eventually('首个账号正在执行', async () => (await mock()).running === 1)
-await api('control', { action: 'pause' })
+await verifyWatch(api)
 await mock({ hold: [] })
 assert.equal((await api.http('control', { action: 'cancelAll', revision: state.revision })).status, 409)
 await conflict(api.batch('pelican', [2]))
@@ -314,7 +321,8 @@ assert.equal(failed.history[0].tokens.output, null)
 assert.ok(!JSON.stringify(failed).includes('sk-mock-'))
 assert.equal((await api.http('clear', { revision: state.revision })).status, 409)
 if (process.argv[2]) {
-  await api('clear', { revision: failed.revision })
+  await verifyHistory(api, failed)
+  await api.v2('history/clear', { revision: failed.revision })
   assert.equal((await api.idle()).history.length, 0)
   assert.equal((await api.http('report', { id: failed.history[0].id })).status, 404)
 }

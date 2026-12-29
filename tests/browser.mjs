@@ -14,6 +14,7 @@ const page = await browser.newPage({
   timezoneId: 'Asia/Shanghai',
   colorScheme: 'light',
 })
+const requests = api.monitor(page)
 const errors = []
 page.setDefaultTimeout(15000)
 page.on('pageerror', error => errors.push(error.name))
@@ -94,6 +95,11 @@ try {
   await page.goto(origin + api.route, { waitUntil: 'domcontentloaded' })
   await row('竹影').waitFor()
   await version.waitFor()
+  await eventually('首屏按页请求账号摘要', () => requests.includes('v2/accounts/summary'))
+  assert.equal(requests.filter(p => p === 'v2/bootstrap').length, 1)
+  assert.equal(requests.filter(p => p === 'v2/queue').length, 1)
+  assert.ok(requests.includes('v2/watch'))
+  assert.ok(!requests.some(p => /^v2\/(history|patrol|reports)\//.test(p)), '首屏不应读取历史、报告或巡检页面')
   await fit()
   assert.equal(await ui.locator('.topic').count(), 4)
   assert.equal(await concurrency.getByRole('radio').count(), 5)
@@ -191,17 +197,31 @@ try {
   await topic('糖果题').click()
   console.log('✓ 真实管理页交互、刷新恢复和上游绑定')
 
-  stage = '近 5 次结果悬浮提示'
-  const recentMark = ui.getByRole('button', { name: /^竹影 · 开发组 第 1 条/ })
+  stage = '近 5 次表头提示说明同题记录的匹配范围'
   const resultTip = ui.getByRole('tooltip')
+  const recentHelp = button('近 5 次记录说明')
+  await recentHelp.hover()
+  await resultTip.getByText(/「糖果题」记录按完成时间从新到旧排列，不限模型、推理强度、题图和密钥/).waitFor()
+  assert.equal(await recentHelp.getAttribute('aria-describedby'), await resultTip.getAttribute('id'))
+  await page.keyboard.press('Escape')
+  await resultTip.waitFor({ state: 'hidden' })
+
+  stage = '切换推理强度后，近 5 次仍显示原测试配置'
+  await effort.click()
+  await ui.getByRole('option', { name: '超高 · xhigh', exact: true }).click()
+  const recentMark = ui.getByRole('button', { name: /^竹影 · 开发组 第 1 条/ })
   await recentMark.hover()
   await resultTip.getByText('gpt-5.5', { exact: true }).waitFor()
   await resultTip.getByText('高 · high', { exact: true }).waitFor()
+  await resultTip.getByText('测评专用', { exact: true }).waitFor()
+  assert.equal(await resultTip.getByText('题图', { exact: true }).count(), 0)
   assert.match(await resultTip.innerText(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
   await recentMark.click()
   await resultTip.waitFor({ state: 'hidden' })
   await report.getByText(/参考答案 21 颗/).waitFor()
   await closeReport()
+  await effort.click()
+  await ui.getByRole('option', { name: '高 · high', exact: true }).click()
 
   stage = '并行数选择与多账号进度'
   await mock({ reset: true, hold: ['test-2', 'test-0'], delay: 25 })
@@ -486,7 +506,7 @@ try {
 
   stage = '历史记录同步和键盘翻页'
   await button('全部记录').click()
-  // 队列已在服务端完成时，页面可能还在等下一次轮询。等本批结果全部显示后再定位第二页。
+  // 变更通知和历史查询异步完成，等本批结果全部显示后再定位第二页。
   assert.ok(archived.length > 10, '需要至少两页记录')
   await history.getByText(`匹配 ${archived.length} 条`, { exact: true }).waitFor()
   await history.getByRole('button', { name: '下一页' }).focus()
@@ -538,10 +558,18 @@ try {
   await variant.click()
   await ui.getByRole('option', { name: '花园壁画' }).click()
   assert.match(await variant.innerText(), /花园壁画/)
-  assert.equal(await cloud.getByText('F1 · 100.0%', { exact: true }).count(), 0)
+  await cloud.getByText('F1 · 100.0%', { exact: true }).waitFor()
   await page.setViewportSize({ width: 1440, height: 1040 })
-  await openQueue()
-  await latest.locator('button').filter({ hasText: 'RP040 v3' }).first().click()
+  await ui.getByRole('button', { name: /^云端 · 视觉 第 2 条/ }).hover()
+  await resultTip.getByText('花园壁画', { exact: true }).waitFor()
+  await cloud.hover()
+  await resultTip.getByText('RP040 v3', { exact: true }).waitFor()
+  await cloud.click()
+  await resultTip.waitFor({ state: 'hidden' })
+  await report.getByText('1 / 2', { exact: true }).waitFor()
+  await next.click()
+  await report.getByText(/花园壁画 · F1/).waitFor()
+  await previous.click()
   await report.getByText(/RP040 v3 · F1 100.00%/).waitFor()
   const score = report.locator('header').getByText('F1 · 100.0%', { exact: true })
   assert.ok(await score.evaluate(el => el.scrollWidth <= el.clientWidth + 1), '弹框标题应完整显示 F1 得分')
@@ -569,7 +597,10 @@ try {
   await ui.getByRole('option', { name: '持续推理 · persistent', exact: true }).click()
   await ui.getByText(/单轮测试仍限 30 分钟/).waitFor()
   await button('开始测试').click()
-  await cloud.getByText(/正确/).click()
+  // 同题旧记录在新测试完成前仍然可见，等到最新结果的配置更新后再打开。
+  await cloud.getByText(/正确/).hover()
+  await resultTip.getByText('持续推理 · persistent', { exact: true }).waitFor()
+  await cloud.click()
   await report.getByText('持续推理', { exact: true }).waitFor()
   await report.getByText(/参考答案 21 颗/).waitFor()
   const { log: persistent } = await mock()
@@ -615,6 +646,8 @@ try {
   await capture('fingerprint-recovered')
   await closeReport()
   assert.deepEqual(errors, [])
+  assert.deepEqual(requests.filter(p => !p.startsWith('v2/')), [])
+  assert.ok(requests.includes('v2/history/query') && requests.includes('v2/reports/detail'))
   console.log('✓ 真实模型限制保持禁选，宿主授权恢复后自动可选，流尾异常不丢失第三轮')
 }
 catch (error) {

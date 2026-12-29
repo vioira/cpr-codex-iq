@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import type { AccountHistory } from '../selection'
+import type { AccountSummary } from '../api/accounts'
 import type { Choice } from '../types'
 import { ZAvatar, ZButton, ZCheckbox, ZIconButton } from '@codex-proxy/ui'
 import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Play, Plus } from '@lucide/vue'
 import { computed, ref, useId } from 'vue'
+import { api } from '../api'
+import { useQuery } from '../composables/useQuery'
 import { useDesk } from '../desk'
 import { accountSubtitle, efforts, formatTime, jobTime, questionLabel, statuses, topics } from '../display'
 import { states, tone } from '../patrol'
@@ -14,7 +16,7 @@ import ResultTag from './ResultTag.vue'
 const props = defineProps<{
   account: Choice
   order?: number
-  records?: AccountHistory
+  records?: AccountSummary
   disabled: boolean
   starting: boolean
   expanded: boolean
@@ -24,7 +26,7 @@ const desk = useDesk()
 const detailsId = useId()
 const showAll = ref(false)
 const active = computed(() => desk.occupied.get(props.account.id))
-const inspection = computed(() => desk.patrol.badges.get(props.account.id))
+const inspection = computed(() => props.records?.patrol)
 const name = computed(() => props.account.name || props.account.id)
 const secondary = computed(() => accountSubtitle(props.account))
 const restriction = computed(() => accountRestriction(props.account))
@@ -42,7 +44,10 @@ const accent = computed(() => {
   const n = Array.from(props.account.id).reduce((sum, c) => sum + c.charCodeAt(0), 0)
   return accents[n % accents.length]
 })
-const history = computed(() => props.records?.all ?? [])
+const expandedResults = useQuery(() => props.expanded && desk.canRead && desk.page === 'home'
+  ? [desk.epoch, desk.versions?.history, props.account.id]
+  : undefined, () => api.summary({ accountId: props.account.id }))
+const history = computed(() => expandedResults.data.value?.items ?? [])
 const recent = computed(() => showAll.value
   ? history.value
   : history.value.slice(0, 3))
@@ -86,14 +91,14 @@ function rememberShift(event: MouseEvent) {
           </template>
         </ZCheckbox>
         <button
-          v-if="inspection" type="button" class="patrol-badge rounded-z-sm px-1.5 text-z-xs font-emphasis" :class="tone(inspection.health)"
-          :title="`${inspection.plan.config.name} · 查看巡检历史`" :aria-label="`查看 ${name} 的巡检历史`"
+          v-if="inspection" type="button" class="patrol-badge rounded-z-sm px-1.5 text-z-xs font-emphasis" :class="tone(inspection.health ?? 'pending')"
+          :title="`${inspection.planName} · 查看巡检历史`" :aria-label="`查看 ${name} 的巡检历史`"
           @click="desk.navigate('patrol', account.id)"
         >
-          巡检 · {{ states[inspection.health] }}
+          巡检 · {{ states[inspection.health ?? 'pending'] }}
         </button>
       </div>
-      <AccountResults :name="name" :matching="records?.matching ?? []" />
+      <AccountResults :name="name" :matching="records?.recent ?? []" :ids="records?.orderedIds ?? []" />
       <div class="actions flex items-center justify-between gap-1">
         <button
           v-if="active" type="button" class="min-h-8 flex-1 rounded-z text-z-sm font-emphasis text-z-primary-text hover:bg-z-primary-container"
@@ -145,13 +150,22 @@ function rememberShift(event: MouseEvent) {
           {{ showAll ? '收起' : `显示全部 ${history.length} 条` }}
         </ZButton>
       </div>
-      <p v-if="!history.length" class="p-1 text-z-sm text-z-text-secondary">
+      <p v-if="expandedResults.error.value" class="text-z-sm text-z-error-text" role="alert">
+        {{ expandedResults.error.value }}
+        <ZButton size="small" @click="expandedResults.reload()">
+          重试
+        </ZButton>
+      </p>
+      <p v-else-if="expandedResults.loading.value && !history.length" role="status">
+        正在读取…
+      </p>
+      <p v-else-if="!history.length" class="p-1 text-z-sm text-z-text-secondary">
         还没有测试记录
       </p>
       <button
         v-for="job in recent" :key="job.id" type="button" aria-haspopup="dialog"
         class="flex min-w-0 items-center gap-2 rounded-z p-1.5 text-left hover:bg-z-fill-secondary"
-        @click="desk.openReport(job, history)"
+        @click="desk.openReport(job.id, expandedResults.data.value?.orderedIds ?? [])"
       >
         <span class="grid size-7 shrink-0 place-items-center rounded-z" :class="topics[job.spec.question].tone">
           <component :is="topics[job.spec.question].icon" :size="15" aria-hidden="true" />

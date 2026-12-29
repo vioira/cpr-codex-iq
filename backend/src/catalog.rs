@@ -86,6 +86,56 @@ async fn access(
     Ok(result.accounts.into_iter().map(|a| a.allowed).collect())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccessCheck {
+    client_key_id: String,
+    model: String,
+    account_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permission {
+    id: String,
+    allowed: bool,
+    model_restricted: bool,
+}
+
+// 仅更新已展示账号的访问权限，不重复扫描宿主目录。执行前仍从宿主重新确认账号和密钥。
+pub async fn recheck(
+    host: &HostClient,
+    check: AccessCheck,
+) -> Result<Vec<Permission>, PluginFault> {
+    let key = &check.client_key_id;
+    let ids = check.account_ids;
+    if !identifier(key)
+        || !identifier(&check.model)
+        || crate::domain::validate_accounts(&ids).is_err()
+    {
+        return Err(PluginFault::new(
+            ErrorCode::InvalidInput,
+            "请检查账号权限查询参数",
+        ));
+    }
+    let permissions = access(host, key, &ids, Some(&check.model)).await?;
+    let scope = if permissions.contains(&false) {
+        Some(access(host, key, &ids, None).await?)
+    } else {
+        None
+    };
+    Ok(ids
+        .into_iter()
+        .zip(permissions)
+        .enumerate()
+        .map(|(i, (id, allowed))| Permission {
+            id,
+            allowed,
+            model_restricted: !allowed && scope.as_ref().is_some_and(|row| row[i]),
+        })
+        .collect())
+}
+
 // 管理桥单次响应有限，透传宿主的游标，页面可分段读取大目录。
 pub async fn account_page(
     host: &HostClient,
