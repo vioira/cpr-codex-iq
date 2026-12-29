@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { Job } from '../types'
+import { ZPopover } from '@codex-proxy/ui'
 import { Check, CircleAlert, Minus, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { useDesk } from '../desk'
-import { formatTime, jobTime, questionLabel, resultLabel, summaryTone, topics } from '../display'
+import { effortLabel, formatTime, jobTime, questionLabel, resultLabel, summaryTone, topics } from '../display'
 import ResultTag from './ResultTag.vue'
 
 const props = defineProps<{ name: string, matching: Job[] }>()
@@ -40,16 +41,50 @@ function description(job: Job) {
     </span>
   </button>
   <span v-else class="last-result text-z-sm text-z-text-secondary">暂无记录</span>
-  <div class="recent flex min-w-0 items-center" role="group" :aria-label="`${name} 的同配置近 5 次结果，从新到旧`">
-    <button
-      v-for="(job, i) in recent" :key="job.id" type="button" class="mark rounded-z-sm hover:bg-z-fill-secondary"
-      :aria-label="`${name} 第 ${i + 1} 条 · ${description(job)}`" :title="description(job)" aria-haspopup="dialog"
-      @click="desk.openReport(job, matching)"
+  <div class="recent flex min-w-0 items-center" role="group" :aria-label="`${name} 在相同题目、模型和推理强度下的近 5 次结果，不限密钥，从新到旧`">
+    <ZPopover
+      v-for="(job, i) in recent" :key="job.id" class="mark" role="tooltip"
+      trigger="hover" placement="top" :show-after="300" :hide-after="50"
     >
-      <span class="symbol" :class="summaryTone(job)">
-        <component :is="mark(job)" :size="12" :stroke-width="2.3" aria-hidden="true" />
-      </span>
-    </button>
+      <template #reference="{ id, open, close }">
+        <button
+          type="button" class="grid size-full place-items-center rounded-z-sm hover:bg-z-fill-secondary"
+          :aria-label="`${name} 第 ${i + 1} 条 · ${questionLabel(job)} · ${resultLabel(job)}`"
+          :aria-describedby="open ? id : undefined" aria-haspopup="dialog"
+          @click="close(); desk.openReport(job, matching)"
+        >
+          <span class="symbol" :class="summaryTone(job)">
+            <component :is="mark(job)" :size="12" :stroke-width="2.3" aria-hidden="true" />
+          </span>
+        </button>
+      </template>
+      <div class="max-w-[min(21rem,calc(100vw-2rem))] px-3 py-2.5 text-z-sm">
+        <div class="mb-2 flex items-center justify-between gap-3">
+          <strong class="shrink-0">{{ questionLabel(job) }}</strong>
+          <ResultTag :job="job" />
+        </div>
+        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 tabular-nums">
+          <dt class="text-z-text-secondary">
+            测试模型
+          </dt>
+          <dd class="wrap-anywhere font-emphasis">
+            {{ job.spec.model }}
+          </dd>
+          <dt class="text-z-text-secondary">
+            思考强度
+          </dt>
+          <dd>{{ effortLabel(job.spec.effort) }}</dd>
+          <dt class="text-z-text-secondary">
+            测试时间
+          </dt>
+          <dd>{{ formatTime(job.finishedAt, true) }}</dd>
+          <dt class="text-z-text-secondary">
+            测试耗时
+          </dt>
+          <dd>{{ jobTime(job) }}</dd>
+        </dl>
+      </div>
+    </ZPopover>
     <span v-for="i in 5 - recent.length" :key="`blank-${i}`" class="mark" aria-hidden="true"><span class="h-0.5 w-2 rounded-full bg-z-border" /></span>
   </div>
 </template>

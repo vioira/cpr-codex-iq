@@ -205,8 +205,8 @@ async function submit(singleId?: string) {
                 <span :title="bulkLabel">账号与状态</span>
               </template>
             </ZCheckbox>
-            <span class="result-title truncate" :title="`${questionLabel(desk)} · 相同密钥、模型和推理强度`">本题最近结果</span>
-            <span class="recent-title flex items-center gap-1" title="仅显示相同题目、密钥、模型和推理强度下的记录，按完成时间从新到旧排列">
+            <span class="result-title truncate" :title="`${questionLabel(desk)} · 相同模型和推理强度，不限密钥`">本题最近结果</span>
+            <span class="recent-title flex items-center gap-1" title="显示相同题目、模型和推理强度下的记录，不限密钥，按完成时间从新到旧排列">
               近 5 次 <CircleHelp :size="13" aria-hidden="true" />
               <span class="direction ml-1 text-z-xs font-normal">新 → 旧</span>
             </span>

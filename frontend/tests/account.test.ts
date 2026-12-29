@@ -141,10 +141,25 @@ test('按账号 ID 分组，最近结果和同配置记录保持归档顺序，�
   assert.equal(historyByAccount([], spec).size, 0)
 })
 
-test('主表按题目、密钥、模型、推理强度与庞贝题图联动，展开后保留其他配置', () => {
+test('主表合并不同密钥的运行结果，切换到未使用过的密钥也保持归档顺序', () => {
+  const latest = {
+    id: 2,
+    account: ready,
+    spec: { ...spec, clientKeyId: 'key-b' },
+  } as Job
+  const history = [
+    latest,
+    { ...latest, id: 1, spec },
+  ]
+  for (const clientKeyId of ['key-a', 'key-b', 'key-c']) {
+    const group = historyByAccount(history, { ...spec, clientKeyId }).get(ready.id)
+    assert.deepEqual(group?.matching, history)
+  }
+})
+
+test('主表按题目、模型、推理强度与庞贝题图联动，展开后保留其他配置', () => {
   const changes: Partial<Spec>[] = [
     { question: 'pelican' },
-    { clientKeyId: 'key-b' },
     { model: 'model-b' },
     { effort: 'xhigh' },
     { question: 'pompeii', rp040: true },

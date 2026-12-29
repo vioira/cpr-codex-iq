@@ -191,6 +191,18 @@ try {
   await topic('糖果题').click()
   console.log('✓ 真实管理页交互、刷新恢复和上游绑定')
 
+  stage = '近 5 次结果悬浮提示'
+  const recentMark = ui.getByRole('button', { name: /^竹影 · 开发组 第 1 条/ })
+  const resultTip = ui.getByRole('tooltip')
+  await recentMark.hover()
+  await resultTip.getByText('gpt-5.5', { exact: true }).waitFor()
+  await resultTip.getByText('高 · high', { exact: true }).waitFor()
+  assert.match(await resultTip.innerText(), /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
+  await recentMark.click()
+  await resultTip.waitFor({ state: 'hidden' })
+  await report.getByText(/参考答案 21 颗/).waitFor()
+  await closeReport()
+
   stage = '并行数选择与多账号进度'
   await mock({ reset: true, hold: ['test-2', 'test-0'], delay: 25 })
   await parallelism(2).click()

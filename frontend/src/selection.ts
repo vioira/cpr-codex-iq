@@ -81,9 +81,8 @@ export interface AccountHistory {
   matching: Job[]
 }
 
-function sameSpec(a: Spec, b: Spec) {
-  return a.question === b.question && a.clientKeyId === b.clientKeyId
-    && a.model === b.model && a.effort === b.effort
+function matchesResultFilter(a: Spec, b: Spec) {
+  return a.question === b.question && a.model === b.model && a.effort === b.effort
     && (a.question !== 'pompeii' || a.rp040 === b.rp040)
 }
 
@@ -94,7 +93,7 @@ export function historyByAccount(history: Job[], spec: Spec) {
     const id = job.account.id
     const records: AccountHistory = groups.get(id) ?? { all: [], matching: [] }
     records.all.push(job)
-    if (sameSpec(job.spec, spec))
+    if (matchesResultFilter(job.spec, spec))
       records.matching.push(job)
     groups.set(id, records)
   }

@@ -52,11 +52,15 @@ export const efforts: Record<Effort, string> = {
   persistent: '持续推理',
 }
 
-export const effortOptions = Object.entries(efforts).map(([value, label]) => ({
-  value: value as Effort,
-  label: value === 'auto'
-    ? label
-    : `${label} · ${value}`,
+export function effortLabel(value: Effort) {
+  return value === 'auto'
+    ? efforts[value]
+    : `${efforts[value]} · ${value}`
+}
+
+export const effortOptions = (Object.keys(efforts) as Effort[]).map(value => ({
+  value,
+  label: effortLabel(value),
 }))
 
 export const statuses: Record<Status, string> = {
