@@ -17,23 +17,23 @@
 
 | CPR 版本 | 插件版本 | RPC 协议 |
 | --- | --- | --- |
-| [3.70.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0) | [v0.2.1](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.2.1) | 9 |
+| [3.70.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0) | [v0.3.0](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.3.0) | 9 |
 | 3.67.0 至 3.69.0 | [v0.1.7](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.1.7) | 7 |
 
-**从旧版升级，或升级 CPR 后出现 `package_unloadable`** 时，请保留原配置。安装对应平台的新版包，再到 **插件详情 → 版本列表** 选择 `0.2.1` 并确认切换。若原实例已停用，切换后重新启用。切勿卸载插件或删除配置，这些操作会删除私有数据。详见[宿主的版本切换说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/docs/plugins.md#版本与设置)。
+**从旧版升级，或升级 CPR 后出现 `package_unloadable`** 时，请保留原配置。安装对应平台的新版包，再到 **插件详情 → 版本列表** 选择 `0.3.0` 并确认切换。若原实例已停用，切换后重新启用。切勿卸载插件或删除配置，这些操作会删除私有数据。详见[宿主的版本切换说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/docs/plugins.md#版本与设置)。
 
 打开 CPR 管理台的 **插件管理 → 安装插件**。三种方式任选其一，无需登录 GitHub。
 
 | 安装方式 | 操作 |
 | --- | --- |
-| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.2.1` 固定此版本。查询后选择对应平台的包。 |
+| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.3.0` 固定此版本。查询后选择对应平台的包。 |
 | **URL** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)的下载表中复制安装包链接，粘贴到「下载 URL」，选择「无需认证」。 |
 | **上传包** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)下载对应的 `.tar.gz` 并原样上传，无需解压。不要选择 GitHub 自动生成的 Source code 源码包。 |
 
-例如，Linux x86_64 的 `v0.2.1` 固定下载地址为
+例如，Linux x86_64 的 `v0.3.0` 固定下载地址为
 
 ```text
-https://github.com/vioira/cpr-codex-iq/releases/download/v0.2.1/cpr.codex-iq-0.2.1-x86_64-unknown-linux-gnu.tar.gz
+https://github.com/vioira/cpr-codex-iq/releases/download/v0.3.0/cpr.codex-iq-0.3.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 按 **CPR 服务端** 的系统和架构匹配文件名后缀。Docker 部署以容器为准，通常选 Linux。
@@ -46,17 +46,17 @@ https://github.com/vioira/cpr-codex-iq/releases/download/v0.2.1/cpr.codex-iq-0.2
 
 点击「下一步」，核对插件 ID `cpr.codex-iq`、版本、平台和 SHA-256。同一 Release 的 `checksums.txt` 中，文件名左侧的 64 位十六进制摘要可填入「校验摘要」。插件以宿主身份运行（`trustedProcess`），只在信任来源后确认安装。
 
-v0.2.1 要求 CPR `>=3.70.0, <4.0.0` 且支持 RPC 9 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
+v0.3.0 要求 CPR `>=3.70.0, <4.0.0` 且支持 RPC 9 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
 
-已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.2.1`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
+已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.3.0`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
 
 ## 使用
 
 - 首页标题下方显示当前安装的插件版本。点击 GitHub 链接，在管理台确认后打开项目仓库。
 - 选择题目后可先展开题面。模型列表与账号范围来自宿主，推理强度选「模型默认」时不发送额外的强度参数。可选项的实际支持取决于模型与上游。
 - 选择「持续推理 · persistent」前，请确认模型和上游支持[持续推理](https://developers.openai.com/api/docs/guides/persistent-reasoning)（如 GPT-6.3 Astra）。插件按 Responses API 要求启用 `clock` 工具，设置 `reasoning.experimental.persistent.deadline` 为 `24h`，省略 `reasoning.effort`。持续推理可能消耗更多额度，插件每轮测试仍限 30 分钟。
-- 用页面上方的四张题目卡切换题目。账号表的「本题最近结果」和「近 5 次」按题目、模型和推理强度筛选，合并显示不同 API 密钥的记录。庞贝的两张题图分开统计。
-- 将鼠标悬停在「近 5 次」的图标上，或用 Tab 键聚焦图标，可查看该次测试的模型、思考强度、完成时间和耗时。点击结果或图标可查看报告，展开账号行可回看其他题目和配置的记录。
+- 用页面上方的四张题目卡切换题目。账号表的「本题最近结果」和「近 5 次」只按账号 ID 和题目匹配，按完成时间从新到旧排列。账号改名、切换模型、推理强度、题图或 API 密钥均不影响匹配。
+- 将鼠标悬停在最近结果或「近 5 次」的图标上，或用 Tab 键聚焦，可查看该次测试的模型、推理强度、API 密钥名称、完成时间和耗时。庞贝还会显示题图名称。点击可打开报告，展开账号行可回看其他题目的记录。
 - 按名称、邮箱或账号 ID 搜索，可切换「全部」「可选」「占用」「已选」。筛选项显示搜索范围内的数量，底部显示跨页选中的总数。搜索、翻页、切题和查看报告都会保留勾选。
 - 测试失败不会锁定账号。队列结束或返回页面时会刷新账号权限，页面打开期间也会定期复查受限账号。若仍显示「模型受限」，请检查所选模型和账号或分组的模型规则。「密钥受限」表示当前密钥没有该账号的访问权限。「已停用」需在 CPR 账号管理中检查。可点账号列表右上角的刷新按钮立即复查。
 - 先勾选一个账号，按住 **Shift** 点击另一个账号即可按点击方向连选，自动跳过不可选的账号。按住 Shift 点击已选账号可取消该区间的勾选。每页最多 50 个账号，连选和全选均可跨页，受队列剩余容量限制。
@@ -127,6 +127,8 @@ RP040 v3 题图的壁画碎片来自 [RePAIR 数据集](https://zenodo.org/recor
 
 ## 构建和数据
 
+v0.3.0 的管理页按功能加载队列、手动历史、巡检计划和成员。可见页面通过 `/api/v2/watch` 等待版本变化，空闲时每次最长等待 25 秒。切到后台后停止续订，回到页面时立即校验。旧版脚本仍可使用原有路径，接口和迁移说明见[管理接口 v2](docs/management-api.md)。
+
 首页大标题由 CPR 管理台绘制。标准管理台使用标题下方的仓库链接。自行构建 CPR v3.70.0 时，可在宿主源码根目录用 `git apply` 应用[标题链接补丁](scripts/cpr-title-link.patch)，再构建并部署宿主前端。此时点击大标题即可打开仓库确认框，插件会自动隐藏下方的重复链接。
 
 发布稳定版时，同步更新 `plugin.json`、`backend/Cargo.toml`、前端和测试包的版本及锁文件，提交后推送对应的 `vX.Y.Z` 标签。可在 `docs/releases/vX.Y.Z.md` 中编写更新说明，发布时会自动添加到下载表之前。普通分支构建、PR 和手动运行仅做构建与验收。标签构建通过后自动发布六个独立安装包及 `checksums.txt`，再用两个全新的 Linux x64 宿主分别从 URL 和 GitHub 安装并运行集成测试。
@@ -135,7 +137,7 @@ RP040 v3 题图的壁画碎片来自 [RePAIR 数据集](https://zenodo.org/recor
 
 为避免等待 Apple 芯片运行器阻塞发布，常规构建在 Intel Mac 上交叉编译 macOS ARM64 插件和测试程序。其余五个平台运行各自的原生测试。需要在 Apple 芯片上运行测试时，手动触发 **Build plugin** 并勾选 `native_macos_arm64`。
 
-打包后，同一次工作流会启动临时 PostgreSQL、Redis 和校验过 SHA-256 的官方 Linux x64 宿主。测试使用六个虚拟账号与回环地址上的模拟 Responses 服务，对安装、账号固定、队列操作和 Chrome 中的真实管理页进行验收。可在同一次运行的 **ui-screenshots** 中查看不同主题和屏幕尺寸的截图。测试数据只用于验证功能，不能用于比较模型能力。
+打包后，同一次工作流会启动临时 PostgreSQL、Redis 和校验过 SHA-256 的官方 Linux x64 宿主。测试使用六个虚拟账号与回环地址上的模拟 Responses 服务，验证安装、账号固定、队列操作、巡检和 Chrome 中的真实管理页。另有独立用例校验空闲续订、页面隐藏、断线退避，以及扩充到 108 个账号时的跨页操作。可在同一次运行的 **ui-screenshots** 中查看不同主题和屏幕尺寸的截图。测试数据只用于验证功能，不能用于比较模型能力。
 
 后端通过[官方 SDK](https://github.com/zyycn/codex-proxy-rs/tree/v3.70.0/backend/crates/gateway-plugin/sdk) 调用宿主模型和状态接口。账号与密钥均以宿主 ID 选择，插件不读取明文凭据。队列与报告包含账号名称、模型输出和请求标识，保存在宿主的插件状态中。只有受信任的管理员应能访问测评页。无需向第三方指纹服务上传数据。
 

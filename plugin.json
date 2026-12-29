@@ -3,7 +3,7 @@
   "publisher": "cpr",
   "name": "codex-iq",
   "displayName": "Codex 账号测评",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "批量测评与定时巡检 Codex 账号的推理、指纹、绘图与视觉表现，支持异常追踪和 1 至 5 个账号并行",
   "license": "Apache-2.0",
   "engines": { "codex-proxy-rs": ">=3.70.0, <4.0.0" },
