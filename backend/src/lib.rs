@@ -6,6 +6,7 @@ mod domain;
 mod exam;
 mod fingerprint;
 mod gateway;
+mod patrol;
 mod storage;
 mod worker;
 

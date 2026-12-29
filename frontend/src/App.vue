@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ZButton, ZConfigProvider, ZDialog } from '@codex-proxy/ui'
 import { zhHans } from '@codex-proxy/ui/locale'
-import { ArrowUpRight, BookMarked, ChevronDown, History, ListChecks, SlidersHorizontal } from '@lucide/vue'
+import { ArrowUpRight, BookMarked, ChevronDown, History, ListChecks, Radar, SlidersHorizontal } from '@lucide/vue'
 import { nextTick, onUnmounted, ref, watch } from 'vue'
 import { version } from '../../plugin.json'
 import Accounts from './components/Accounts.vue'
 import HistoryPage from './components/HistoryPage.vue'
+import PatrolPage from './components/PatrolPage.vue'
 import QueuePanel from './components/QueuePanel.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import Settings from './components/Settings.vue'
@@ -94,12 +95,15 @@ async function openRepository(event: MouseEvent) {
               当前版本 <b class="rounded-z-sm bg-z-fill-tertiary px-1.5 py-0.5 font-mono tabular-nums">v{{ version }}</b>
             </span>
           </div>
-          <div v-if="compact" class="quick-actions grid grid-cols-2 gap-2">
+          <div v-if="compact" class="quick-actions grid grid-cols-[1.2fr_1fr_1fr] gap-1.5">
             <ZButton
               id="view-queue" :icon="ListChecks" aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`"
               aria-haspopup="dialog" @click="queue = {}"
             >
               队列与结果 <span v-if="desk.pending.length" class="count">{{ desk.pending.length }}</span>
+            </ZButton>
+            <ZButton id="view-patrol" :icon="Radar" aria-label="自动巡检" @click="desk.navigate('patrol')">
+              自动巡检<span v-if="desk.patrol.alarms" class="size-1.5 rounded-full bg-z-error" />
             </ZButton>
             <ZButton id="view-history" :icon="History" @click="desk.navigate('history')">
               全部记录
@@ -122,6 +126,7 @@ async function openRepository(event: MouseEvent) {
         <Accounts :compact="compact" @show-queue="queue = { jobId: $event }" />
       </section>
       <HistoryPage v-if="desk.page === 'history'" />
+      <PatrolPage v-if="desk.page === 'patrol'" />
     </main>
     <ZDialog v-if="queue" title="队列与结果" width="30rem" :model-value="true" :draggable="false" @closed="queue = undefined">
       <QueuePanel :job-id="queue.jobId" />
@@ -141,9 +146,9 @@ async function openRepository(event: MouseEvent) {
 .host-settings {
   padding-left: 48px;
 }
-@media (max-width: 350px) {
+@media (max-width: 400px) {
   .host-settings > svg:first-child,
-  .quick-actions :deep(button:first-child > span:first-child) {
+  .quick-actions :deep(button > span:first-child:has(svg)) {
     display: none;
   }
 }

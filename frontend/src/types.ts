@@ -52,6 +52,7 @@ export interface Tokens {
 export interface Job {
   id: number
   batch: number
+  patrolId?: number
   account: Account
   spec: Spec
   status: Status
@@ -72,6 +73,8 @@ export interface Progress {
 
 export interface Snapshot {
   revision: number
+  patrolRevision: number
+  patrolActive: boolean
   now: number
   paused: boolean
   concurrency: number

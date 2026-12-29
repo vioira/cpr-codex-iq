@@ -1,5 +1,6 @@
 //! 持久队列的状态转换、账号独占和有限历史
 
+use crate::patrol::Patrol;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
@@ -17,6 +18,12 @@ pub struct Concurrency(usize);
 impl Default for Concurrency {
     fn default() -> Self {
         Self(1)
+    }
+}
+
+impl Concurrency {
+    pub fn get(self) -> usize {
+        self.0
     }
 }
 
@@ -97,35 +104,43 @@ pub fn identifier(id: &str) -> bool {
         && id.len() + id.matches(['"', '\\']).count() <= 160
 }
 
+impl Spec {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !identifier(&self.client_key_id) || !identifier(&self.model) {
+            return Err("请检查客户端密钥与模型");
+        }
+        if self.rp040 && self.question != Question::Pompeii {
+            return Err("只有庞贝题可以选择 RP040");
+        }
+        Ok(())
+    }
+}
+
 impl Submission {
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.spec.validate()?;
         if self.nonce.len() < 8
             || self.nonce.len() > 64
             || !self
                 .nonce
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            || !identifier(&self.spec.client_key_id)
-            || !identifier(&self.spec.model)
         {
             return Err("请检查客户端密钥、模型与任务标识");
         }
-        if self.spec.rp040 && self.spec.question != Question::Pompeii {
-            return Err("只有庞贝题可以选择 RP040");
-        }
-        if self.account_ids.is_empty() || self.account_ids.len() > MAX_PENDING {
-            return Err("每次请选择 1 至 100 个账号");
-        }
-        let mut ids = HashSet::new();
-        if self
-            .account_ids
-            .iter()
-            .any(|id| !identifier(id) || !ids.insert(id))
-        {
-            return Err("账号标识为空、过长或重复");
-        }
-        Ok(())
+        validate_accounts(&self.account_ids)
     }
+}
+
+pub fn validate_accounts(ids: &[String]) -> Result<(), &'static str> {
+    if ids.is_empty() || ids.len() > MAX_PENDING {
+        return Err("每次请选择 1 至 100 个账号");
+    }
+    let mut seen = HashSet::new();
+    if ids.iter().any(|id| !identifier(id) || !seen.insert(id)) {
+        return Err("账号标识为空、过长或重复");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -149,7 +164,7 @@ pub struct Account {
 
 impl Account {
     // 长名称只在目录中完整显示，为队列索引的 200 条任务及幂等标识预留空间。
-    fn for_index(mut self) -> Self {
+    pub(crate) fn for_index(mut self) -> Self {
         let mut remaining = 112_usize;
         self.name = self
             .name
@@ -184,6 +199,8 @@ pub struct Tokens {
 pub struct Job {
     pub id: u64,
     pub batch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patrol_id: Option<u64>,
     pub account: Account,
     pub spec: Spec,
     pub status: Status,
@@ -197,6 +214,24 @@ pub struct Job {
 }
 
 impl Job {
+    pub fn queued(id: u64, batch: u64, account: Account, spec: Spec, created_at: u64) -> Self {
+        Self {
+            id,
+            batch,
+            account: account.for_index(),
+            spec,
+            created_at,
+            patrol_id: None,
+            status: Status::Queued,
+            started_at: None,
+            finished_at: None,
+            summary: String::new(),
+            observed_model: None,
+            tokens: Tokens::default(),
+            slot: None,
+        }
+    }
+
     pub fn start(&mut self) -> Self {
         self.started_at = Some(now_ms());
         self.status = Status::Running;
@@ -216,6 +251,8 @@ pub struct Ledger {
     pub preferences: Option<Spec>,
     // 即使刚完成的结果已被清理，网络重发也不能触发第二轮计费
     pub receipts: VecDeque<(String, u64)>,
+    #[serde(default)]
+    pub patrol: Patrol,
 }
 
 #[derive(Deserialize)]
@@ -261,23 +298,24 @@ impl Ledger {
         }
         let batch = self.sequence + 1;
         let created_at = now_ms();
+        self.patrol.skip_occupied(&request.account_ids, created_at);
         self.preferences = Some(request.spec.clone());
-        for account in accounts {
+        // 仅有尚未发起请求、等待刷新权限的巡检可能处于排队状态。
+        let start = self
+            .pending
+            .partition_point(|j| j.status != Status::Queued || j.patrol_id.is_none());
+        for (offset, account) in accounts.into_iter().enumerate() {
             self.sequence += 1;
-            self.pending.push_back(Job {
-                id: self.sequence,
-                batch,
-                account: account.for_index(),
-                spec: request.spec.clone(),
-                status: Status::Queued,
-                created_at,
-                started_at: None,
-                finished_at: None,
-                summary: String::new(),
-                observed_model: None,
-                tokens: Tokens::default(),
-                slot: None,
-            });
+            self.pending.insert(
+                start + offset,
+                Job::queued(
+                    self.sequence,
+                    batch,
+                    account,
+                    request.spec.clone(),
+                    created_at,
+                ),
+            );
         }
         self.receipts.push_front((request.nonce, batch));
         self.receipts.truncate(128);
@@ -300,7 +338,7 @@ impl Ledger {
             job.id == id && matches!(job.status, Status::Running | Status::Cancelling)
         })?;
         let job = self.pending.remove(index)?;
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && !self.patrol.busy() {
             self.paused = false;
         }
         Some(job)
@@ -321,9 +359,10 @@ impl Ledger {
         job.status = Status::Queued;
         job.started_at = None;
         // 仍在执行的账号排在前面，待执行项按原始入队顺序保留，便于中断恢复。
-        let index = self
-            .pending
-            .partition_point(|j| j.status != Status::Queued || j.id < id);
+        let index = self.pending.partition_point(|j| {
+            j.status != Status::Queued
+                || (j.patrol_id.is_some(), j.id) < (job.patrol_id.is_some(), id)
+        });
         self.pending.insert(index, job);
         true
     }
@@ -341,12 +380,16 @@ impl Ledger {
             interrupted = true;
         }
         if interrupted {
-            self.paused = !self.pending.is_empty();
+            self.paused = !self.pending.is_empty() || (self.paused && self.patrol.busy());
         }
         interrupted
     }
 
     pub fn archive(&mut self, job: Job) {
+        if job.patrol_id.is_some() {
+            self.patrol.record(job, None);
+            return;
+        }
         self.history.push_front(job);
         self.history.truncate(HISTORY);
     }
@@ -355,7 +398,7 @@ impl Ledger {
     pub fn apply(&mut self, action: Action) -> Vec<u64> {
         match action {
             Action::Pause => {
-                self.paused = !self.pending.is_empty();
+                self.paused = !self.pending.is_empty() || self.patrol.busy();
                 return vec![];
             }
             Action::Resume => {
@@ -368,6 +411,7 @@ impl Ledger {
             }
             _ => {}
         }
+        self.patrol.stop_waiting(&action);
         let mut stopped = Vec::new();
         let mut retain = VecDeque::new();
         while let Some(mut job) = self.pending.pop_front() {
@@ -391,7 +435,7 @@ impl Ledger {
             }
         }
         self.pending = retain;
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && !self.patrol.busy() {
             self.paused = false;
         }
         stopped

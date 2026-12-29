@@ -1,0 +1,138 @@
+// 使用与 browser.mjs 相同的临时 CPR 实例和真实管理桥，覆盖巡检页面及移动端。
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { connect, mock, origin } from './host.mjs'
+
+const api = await connect()
+assert.equal((await api('patrol')).plans.length, 0)
+await mock({ reset: true, wrong: 'test-0', hold: [], delay: 25, third: '', fail: '' })
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome' })
+const page = await browser.newPage({
+  viewport: { width: 1440, height: 980 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai', colorScheme: 'light',
+})
+await page.context().addCookies(api.cookies)
+await mkdir('artifacts/screenshots', { recursive: true })
+const errors = []
+page.on('pageerror', error => errors.push(error.message))
+page.setDefaultTimeout(15000)
+const ui = page.frameLocator('iframe')
+const button = name => ui.getByRole('button', { name, exact: true })
+const radio = name => ui.getByRole('radio', { name, exact: true })
+const topic = name => ui.locator('.topic').filter({ hasText: name })
+const row = name => ui.locator('.account-row').filter({ hasText: name })
+const planName = ui.getByRole('textbox', { name: '计划名称' })
+const plan = ui.locator('.plans')
+const shot = async name => {
+  await ui.locator('.z-modal-enter-active').first().waitFor({ state: 'detached' })
+  await page.screenshot({ path: 'artifacts/screenshots/' + name + '.png', animations: 'disabled' })
+  const overflow = await ui.locator('#app').evaluate(el => el.scrollWidth - el.clientWidth)
+  assert.ok(overflow <= 1, name + ' 横向溢出 ' + overflow)
+}
+const select = async (label, option) => {
+  await ui.getByRole('combobox', { name: label, exact: true }).click()
+  await ui.getByRole('option', { name: option, exact: true }).click()
+}
+const width = async w => {
+  await page.setViewportSize({ width: w, height: w > 700 ? 980 : 850 })
+  await ui.locator('body').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+}
+const returnHome = () => button('返回测评').click()
+let step = '创建巡检计划'
+try {
+  await page.goto(origin + api.route, { waitUntil: 'domcontentloaded' })
+  await row('竹影').waitFor()
+  await topic('糖果题').click()
+  await row('竹影').click()
+  await row('白露').click()
+  await button('自动巡检').click()
+  await button('新建计划').click()
+  await planName.fill('日常推理检测')
+  await ui.getByText('已选 2 / 100').waitFor()
+  assert.equal(await radio('指定账号').getAttribute('aria-checked'), 'true')
+  await select('执行周期', '每周')
+  await select('星期', '周五')
+  await ui.getByLabel('执行时间', { exact: true }).fill('04:30')
+  await ui.getByRole('spinbutton', { name: '每日请求上限' }).fill('12')
+  await planName.focus()
+  await shot('patrol-editor')
+  await button('保存计划').click()
+  await plan.getByText('已暂停').waitFor()
+  let [created] = (await api('patrol')).plans
+  assert.deepEqual(created.config.schedule, { kind: 'weekly', weekday: 5, minute: 270 })
+  assert.deepEqual(created.config.scope.accountIds, api.ids.slice(0, 2))
+  assert.equal(created.config.offsetMinutes, 480)
+  assert.equal(created.config.dailyLimit, 12)
+  assert.equal(created.enabled, false)
+  await button('编辑 日常推理检测').click()
+  await select('执行周期', '按间隔')
+  await button('保存计划').click()
+  await plan.getByText(/每 6 小时/).waitFor()
+  await button('启用').click()
+  await ui.getByRole('dialog').getByText(/预计每轮 2 次/).waitFor()
+  await button('确认启用').click()
+  await plan.getByText('已启用').waitFor()
+  assert.equal((await mock()).log.length, 0)
+  await button('暂停').click()
+  await button('确认暂停').click()
+  await plan.getByText('已暂停').waitFor()
+  step = '立即巡检、复测与筛选'
+  await button('立即巡检').click()
+  await button('确认巡检').click()
+  await ui.getByText('待观察', { exact: true }).waitFor()
+  await plan.getByText('完成 2 / 2').waitFor()
+  await button('复测 竹影 · 开发组').click()
+  await button('确认复测').click()
+  await ui.getByText('疑似降智', { exact: true }).waitFor()
+  await shot('patrol')
+  await button('查看异常账号').click()
+  assert.equal(await button('复测 白露 · 日常').count(), 0)
+  await mock({ wrong: '' })
+  await button('复测 竹影 · 开发组').click()
+  await button('确认复测').click()
+  await ui.getByText('没有符合条件的异常').waitFor()
+  await ui.getByText('仅看异常', { exact: true }).click()
+  await ui.getByText('已恢复', { exact: true }).waitFor()
+  assert.equal((await mock()).log.length, 4)
+  await returnHome()
+  await button('查看 竹影 · 开发组 的巡检历史').click()
+  await button('取消账号筛选').waitFor()
+  assert.equal(await radio('巡检历史').getAttribute('aria-checked'), 'true')
+  await button('查看报告').first().click()
+  await ui.getByRole('dialog').getByText(/参考答案 21 颗/).waitFor()
+  await ui.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  await button('取消账号筛选').click()
+  await radio('账号状态').click()
+  step = '移动端巡检'
+  await width(390)
+  await shot('patrol-mobile')
+  await button('编辑 日常推理检测').click()
+  await radio('全部可用账号').click()
+  await ui.getByText(/6 个可用账号/).waitFor()
+  await shot('patrol-editor-mobile')
+  await select('巡检题目', '指纹检测')
+  await ui.getByText(/每个账号预留 3 次请求/).waitFor()
+  await button('取消').click()
+  await width(320)
+  await shot('patrol-small')
+  const top = async name => Math.round((await button(name).boundingBox()).y)
+  assert.ok(Math.abs(await top('立即巡检') - await top('删除 日常推理检测')) <= 3, '窄屏操作按钮应保持同一行')
+  await returnHome()
+  await shot('patrol-home-small')
+  await button('自动巡检').click()
+  await width(1440)
+  await button('删除 日常推理检测').click()
+  await button('确认删除').click()
+  await ui.getByText('还没有巡检计划').waitFor()
+  assert.equal((await api('patrol')).plans.length, 0)
+  assert.deepEqual(errors, [])
+  console.log('✓ 巡检计划创建与启停、连续异常和复测恢复、首页标识、报告、窄屏适配')
+}
+catch (error) {
+  console.error('巡检验收失败 · ' + step, errors)
+  await shot('patrol-failure').catch(() => {})
+  throw error
+}
+finally {
+  await browser.close()
+}

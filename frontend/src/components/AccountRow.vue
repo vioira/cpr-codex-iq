@@ -6,6 +6,7 @@ import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Play, Plus } from '@luc
 import { computed, ref, useId } from 'vue'
 import { useDesk } from '../desk'
 import { accountSubtitle, efforts, formatTime, jobTime, questionLabel, statuses, topics } from '../display'
+import { states, tone } from '../patrol'
 import { accountRestriction } from '../selection'
 import AccountResults from './AccountResults.vue'
 import ResultTag from './ResultTag.vue'
@@ -23,6 +24,7 @@ const desk = useDesk()
 const detailsId = useId()
 const showAll = ref(false)
 const active = computed(() => desk.occupied.get(props.account.id))
+const inspection = computed(() => desk.patrol.badges.get(props.account.id))
 const name = computed(() => props.account.name || props.account.id)
 const secondary = computed(() => accountSubtitle(props.account))
 const restriction = computed(() => accountRestriction(props.account))
@@ -54,34 +56,43 @@ function rememberShift(event: MouseEvent) {
 <template>
   <div class="account-entry">
     <div class="account-line grid items-center" :class="{ chosen: order }">
-      <ZCheckbox
-        class="account-row" :model-value="!!order" :aria-label="name" :disabled="disabled"
-        :aria-description="description"
-        @click="rememberShift" @update:model-value="emit('toggle', $event, extend)"
-      >
-        <template #label>
-          <span class="identity flex min-w-0 items-center gap-2.5">
-            <ZAvatar :size="32" shape="square" class="avatar" :class="accent" aria-hidden="true">
-              {{ name.slice(0, 1).toUpperCase() }}
-            </ZAvatar>
-            <span class="min-w-0 leading-snug">
-              <span class="block truncate font-bold" :title="name">{{ name }}</span>
-              <span class="mt-0.5 flex min-w-0 items-center gap-2 text-z-xs font-medium text-z-text-secondary">
-                <span v-if="active" class="state" :class="active.status === 'queued' ? 'text-z-warning-text' : 'text-z-primary-text'" :title="questionLabel(active)">
-                  <Clock3 v-if="active.status === 'queued'" :size="12" aria-hidden="true" />
-                  <LoaderCircle v-else class="animate-spin motion-reduce:animate-none" :size="12" aria-hidden="true" />
-                  {{ statuses[active.status] }}
+      <div class="identity-column">
+        <ZCheckbox
+          class="account-row" :model-value="!!order" :aria-label="name" :disabled="disabled"
+          :aria-description="description"
+          @click="rememberShift" @update:model-value="emit('toggle', $event, extend)"
+        >
+          <template #label>
+            <span class="identity flex min-w-0 items-center gap-2.5">
+              <ZAvatar :size="32" shape="square" class="avatar" :class="accent" aria-hidden="true">
+                {{ name.slice(0, 1).toUpperCase() }}
+              </ZAvatar>
+              <span class="min-w-0 leading-snug">
+                <span class="block truncate font-bold" :title="name">{{ name }}</span>
+                <span class="mt-0.5 flex min-w-0 items-center gap-2 text-z-xs font-medium text-z-text-secondary">
+                  <span v-if="active" class="state" :class="active.status === 'queued' ? 'text-z-warning-text' : 'text-z-primary-text'" :title="questionLabel(active)">
+                    <Clock3 v-if="active.status === 'queued'" :size="12" aria-hidden="true" />
+                    <LoaderCircle v-else class="animate-spin motion-reduce:animate-none" :size="12" aria-hidden="true" />
+                    {{ statuses[active.status] }}
+                  </span>
+                  <span v-else-if="restriction" class="state" :title="restriction.hint">
+                    <CircleAlert :size="12" aria-hidden="true" />{{ restriction.label }}
+                  </span>
+                  <span v-else class="state text-z-success-text"><span class="size-1.5 rounded-full bg-z-success" />可选</span>
+                  <span class="truncate" :title="secondary">{{ active ? questionLabel(active) : secondary }}</span>
                 </span>
-                <span v-else-if="restriction" class="state" :title="restriction.hint">
-                  <CircleAlert :size="12" aria-hidden="true" />{{ restriction.label }}
-                </span>
-                <span v-else class="state text-z-success-text"><span class="size-1.5 rounded-full bg-z-success" />可选</span>
-                <span class="truncate" :title="secondary">{{ active ? questionLabel(active) : secondary }}</span>
               </span>
             </span>
-          </span>
-        </template>
-      </ZCheckbox>
+          </template>
+        </ZCheckbox>
+        <button
+          v-if="inspection" type="button" class="patrol-badge rounded-z-sm px-1.5 text-z-xs font-emphasis" :class="tone(inspection.health)"
+          :title="`${inspection.plan.config.name} · 查看巡检历史`" :aria-label="`查看 ${name} 的巡检历史`"
+          @click="desk.navigate('patrol', account.id)"
+        >
+          巡检 · {{ states[inspection.health] }}
+        </button>
+      </div>
       <AccountResults :name="name" :matching="records?.matching ?? []" />
       <div class="actions flex items-center justify-between gap-1">
         <button
@@ -165,6 +176,21 @@ function rememberShift(event: MouseEvent) {
   column-gap: var(--column-gap);
   padding-inline: var(--inset);
   min-height: var(--row-height, 64px);
+}
+.identity-column {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  align-self: stretch;
+}
+.identity-column:has(.patrol-badge) {
+  gap: 3px;
+  padding-block: 5px;
+}
+.patrol-badge {
+  justify-self: start;
+  margin-left: 22px;
+  line-height: 1.45;
 }
 .account-row {
   align-self: stretch;

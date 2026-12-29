@@ -1,4 +1,5 @@
-import type { AccountPage, Action, ClientKey, Prompts, PuzzleKind, Report, Snapshot, Submission } from './types'
+import type { Member, Overview, PatrolAction } from './patrol'
+import type { AccountPage, Action, Choice, ClientKey, Prompts, PuzzleKind, Report, Snapshot, Submission } from './types'
 
 const decoder = new TextDecoder()
 const missingHost = '请从 Codex Proxy 的插件管理页面打开测评'
@@ -50,10 +51,29 @@ async function json<T>(path: string, data?: unknown): Promise<T> {
 
 export const api = {
   status: () => json<Snapshot>('status'),
+  patrol: () => json<Overview>('patrol'),
+  members: (id: number) => json<Member[]>('patrol/accounts', { id }),
+  changePatrol: (action: PatrolAction) => json<{ id: number, revision: number }>('patrol', action),
   keys: () => json<ClientKey[]>('keys'),
   models: (clientKeyId: string) => json<string[]>('models', { clientKeyId }),
-  accountPage: (clientKeyId: string, model: string, cursor: string | null) =>
-    json<AccountPage>('accounts', { clientKeyId, model, cursor }),
+  accounts: async (clientKeyId: string, model: string, current: () => boolean) => {
+    const choices = new Map<string, Choice>()
+    const seen = new Set<string>()
+    let cursor: string | null = null
+    do {
+      const next: AccountPage = await json<AccountPage>('accounts', { clientKeyId, model, cursor })
+      if (!current())
+        return []
+      for (const choice of next.accounts)
+        choices.set(choice.id, choice)
+      cursor = next.nextCursor
+      if (cursor && seen.has(cursor))
+        throw new ApiError('账号列表发生变化，请刷新后重试')
+      if (cursor)
+        seen.add(cursor)
+    } while (cursor)
+    return Array.from(choices.values())
+  },
   submit: (payload: Submission) => json<{ batch: number, duplicate: boolean }>('submit', payload),
   control: (action: Action) => json<{ paused: boolean, concurrency: number }>('control', action),
   clear: (revision: number) => json<{ cleared: boolean }>('clear', { revision }),

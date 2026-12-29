@@ -1,12 +1,12 @@
 //! 仅向登录管理员开放页面与队列接口，所有路径相对当前插件实例
 
 mod actions;
+mod patrol;
 
 use crate::{
     catalog,
     domain::{self, Question, identifier},
     exam, fingerprint, gateway,
-    storage::Store,
     worker::Queue,
 };
 use gateway_plugin_sdk::{
@@ -47,6 +47,9 @@ pub fn registration() -> ManagementRegistration {
     };
     let routes = vec![
         get("api/status", JSON),
+        get("api/patrol", JSON),
+        post("api/patrol"),
+        post("api/patrol/accounts"),
         get("api/keys", JSON),
         get("api/questions", JSON),
         get("api/puzzle", "image/jpeg"),
@@ -173,17 +176,19 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
         return Err(bad("此接口不支持查询参数或额外正文"));
     }
     let host = &call.host;
-    let store = Store(host);
+    let store = queue.store(host);
     let body = &call.payload;
     match (call.request.method.as_str(), call.request.path.as_str()) {
         ("GET", "api/status") => {
             // 保证进度和队列属于同一次调度，避免完成、补位之间读到其他账号的进度。
             let _guard = queue.changes.lock().await;
-            let (ledger, version) = store.load().await?;
+            let (ledger, version) = store.index().await?;
             reply(json!({
                 "revision": version.unwrap_or(0),
                 "now": domain::now_ms(),
                 "paused": ledger.paused,
+                "patrolRevision": ledger.patrol.revision,
+                "patrolActive": ledger.patrol.active,
                 "concurrency": ledger.concurrency,
                 "maxConcurrency": domain::MAX_CONCURRENCY,
                 "roundLimitMinutes": gateway::ROUND_LIMIT_MINUTES,
@@ -194,6 +199,22 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
                 "maxPending": domain::MAX_PENDING,
                 "historyLimit": domain::HISTORY,
             }))
+        }
+        ("GET", "api/patrol") => {
+            let _guard = queue.changes.lock().await;
+            let (ledger, _) = store.load().await?;
+            patrol::overview(&ledger)
+        }
+        ("POST", "api/patrol") => patrol::change(queue, host, decode(body)?).await,
+        ("POST", "api/patrol/accounts") => {
+            let Lookup { id } = decode(body)?;
+            let _guard = queue.changes.lock().await;
+            let (ledger, _) = store.load().await?;
+            let plan = ledger
+                .patrol
+                .plan(id)
+                .ok_or_else(|| conflict("该计划已删除"))?;
+            reply(&plan.members)
         }
         ("GET", "api/keys") => reply(catalog::keys(host).await?),
         ("GET", "api/questions") => reply(json!({
@@ -229,17 +250,28 @@ async fn route(queue: &Queue, call: TypedCall<ManagementRequest>) -> ResultBody 
         }
         ("POST", path @ ("api/report" | "api/rescore")) => {
             let Lookup { id } = decode(body)?;
-            let (ledger, _) = store.load().await?;
-            if let Some(job) = ledger.history.iter().find(|job| job.id == id)
+            let (ledger, _) = {
+                let _guard = queue.changes.lock().await;
+                store.load().await?
+            };
+            if let Some(job) = ledger
+                .history
+                .iter()
+                .chain(ledger.patrol.history.iter().map(|e| &e.job))
+                .find(|job| job.id == id)
                 && let Some(slot) = job.slot
-                && let Some(report) = store.report(slot, id).await?
+                && let Some(report) = store.report(slot, id, job.patrol_id.is_some()).await?
             {
                 if path == "api/report" {
-                    let can_rescore = fingerprint::can_rescore(job, &report);
+                    let can_rescore =
+                        job.patrol_id.is_none() && fingerprint::can_rescore(job, &report);
                     return reply(ReportView {
                         report,
                         can_rescore,
                     });
+                }
+                if job.patrol_id.is_some() {
+                    return Err(bad("巡检报告不支持重新评分"));
                 }
                 return actions::rescore(queue, &store, job, report).await;
             }

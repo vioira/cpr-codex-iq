@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AccountFilter } from '../selection'
 import { ZButton, ZCard, ZCheckbox, ZEmpty, ZIconButton, ZInput } from '@codex-proxy/ui'
-import { ChevronRight, ChevronUp, CircleHelp, History, Layers, ListPlus, LoaderCircle, Play, RefreshCw, Search, Users } from '@lucide/vue'
+import { ChevronRight, ChevronUp, CircleHelp, History, Layers, ListPlus, LoaderCircle, Play, Radar, RefreshCw, Search, Users } from '@lucide/vue'
 import { computed, nextTick, ref, toRef, useTemplateRef, watch } from 'vue'
 import { useDesk } from '../desk'
 import { efforts, questionLabel, topics } from '../display'
@@ -158,6 +158,9 @@ async function submit(singleId?: string) {
           <span v-if="hasAccounts" class="shortcut text-z-xs text-z-text-secondary">
             <kbd class="mr-1 rounded-z-sm border border-z-border-secondary px-1.5 py-0.5 font-sans">Shift</kbd> 连选
           </span>
+          <ZButton id="view-patrol" variant="link" size="small" type="primary" :icon="Radar" aria-label="自动巡检" @click="desk.navigate('patrol')">
+            自动巡检 <span v-if="desk.patrol.alarms" class="rounded-z-sm bg-z-error-container px-1 text-z-xs text-z-error-on-container">{{ desk.patrol.alarms }}</span>
+          </ZButton>
           <ZButton id="view-history" variant="link" size="small" type="primary" :icon="History" @click="desk.navigate('history')">
             全部记录 <ChevronRight :size="14" aria-hidden="true" />
           </ZButton>
@@ -242,8 +245,9 @@ async function submit(singleId?: string) {
           aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`" aria-haspopup="dialog" @click="emit('showQueue')"
         >
           <Layers :size="16" aria-hidden="true" /> 测试队列
-          <span v-if="desk.snapshot?.paused" class="rounded-z-sm bg-z-warning-container px-1.5 py-0.5 text-z-xs text-z-warning-on-container">已暂停 · {{ desk.pending.length }} 个</span>
+          <span v-if="desk.snapshot?.paused" class="rounded-z-sm bg-z-warning-container px-1.5 py-0.5 text-z-xs text-z-warning-on-container">已暂停 <template v-if="desk.pending.length">· {{ desk.pending.length }} 个</template></span>
           <span v-else-if="desk.pending.length" class="count">{{ desk.pending.length - queued }} 进行中 · {{ queued }} 排队</span>
+          <span v-else-if="desk.snapshot?.patrolActive" class="count">巡检中</span>
           <span v-else class="rounded-z-sm bg-z-fill-alter px-1.5 py-0.5 text-z-xs font-emphasis text-z-text-secondary">
             {{ desk.loading ? '同步中' : '空闲' }}
           </span>
@@ -325,6 +329,9 @@ async function submit(singleId?: string) {
   }
 }
 @container accounts (max-width: 800px) {
+  .shortcut {
+    display: none;
+  }
   .account-list {
     --columns: minmax(0, 1.6fr) minmax(115px, 1fr) minmax(118px, 1fr) 102px;
     --inset: 8px;

@@ -1,13 +1,14 @@
 import type { InjectionKey } from 'vue'
 import type { AccountFilter } from './selection'
-import type { AccountPage, Action, Choice, ClientKey, Effort, Job, Prompts, Question, Snapshot, Spec, Submission } from './types'
+import type { Action, Choice, ClientKey, Effort, Job, Prompts, Question, Snapshot, Spec, Submission } from './types'
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import { api, ApiError, errorText } from './api'
 import { nonce, topics } from './display'
+import { createPatrol } from './patrolDesk'
 import { accountRestriction, availableSelection, permitted } from './selection'
 
 const key: InjectionKey<ReturnType<typeof createDesk>> = Symbol('evaluation')
-type Page = 'home' | 'history'
+type Page = 'home' | 'history' | 'patrol'
 
 export function useDesk() {
   const value = inject(key)
@@ -24,6 +25,8 @@ export function provideDesk() {
 
 function createDesk() {
   const page = ref<Page>('home')
+  const patrol = createPatrol(sync)
+  const patrolAccount = ref<string>()
   const details = shallowRef<{ jobs: Job[], initialIndex: number }>()
   const snapshot = shallowRef<Snapshot>()
   const prompts = shallowRef<Prompts>()
@@ -80,19 +83,23 @@ function createDesk() {
   let lastRequest: Submission | undefined
   let homeScroll = 0
 
-  async function navigate(next: Page) {
+  async function navigate(next: Page, accountId?: string) {
+    const previous = page.value
+    patrolAccount.value = accountId
     const app = document.getElementById('app')
-    if (next === 'history')
+    if (previous === 'home')
       homeScroll = app?.scrollTop ?? 0
     page.value = next
     await nextTick()
-    if (next === 'history') {
+    if (next === 'patrol' && accountId)
+      return
+    if (next !== 'home') {
       app?.scrollTo({ top: 0 })
-      document.getElementById('history-title')?.focus({ preventScroll: true })
+      document.getElementById(`${next}-title`)?.focus({ preventScroll: true })
     }
     else {
       app?.scrollTo({ top: homeScroll })
-      document.getElementById('view-history')?.focus({ preventScroll: true })
+      document.getElementById(`view-${previous}`)?.focus({ preventScroll: true })
     }
   }
 
@@ -110,7 +117,9 @@ function createDesk() {
       return
     const delay = syncError.value
       ? 4500
-      : pending.value.length ? 1100 : 5500
+      : pending.value.length || snapshot.value?.patrolActive
+        ? 1100
+        : 5500
     timer = window.setTimeout(() => void sync(), delay)
   }
 
@@ -126,6 +135,9 @@ function createDesk() {
       now.value = state.now
       syncError.value = ''
       prune()
+      await patrol.refresh(state)
+      if (generation !== syncGeneration)
+        return
       const finished = previous && state.history[0] && previous.history[0]?.id !== state.history[0].id
       if ((finished && !state.pending.length)
         || (Date.now() >= nextAccessCheck && accounts.value.some(a => a.enabled && !a.allowed))) {
@@ -189,22 +201,9 @@ function createDesk() {
         if (!model.value)
           throw new ApiError(strict ? '原模型不可用，请重新选择' : '当前密钥没有可用模型，请检查分组和上游目录')
       }
-      const choices = new Map<string, Choice>()
-      const seen = new Set<string>()
-      let cursor: string | null = null
-      do {
-        const next: AccountPage = await api.accountPage(clientKeyId.value, model.value, cursor)
-        if (generation !== catalogGeneration)
-          return
-        for (const choice of next.accounts)
-          choices.set(choice.id, choice)
-        cursor = next.nextCursor
-        if (cursor && seen.has(cursor))
-          throw new ApiError('账号列表发生变化，请刷新后重试')
-        if (cursor)
-          seen.add(cursor)
-      } while (cursor)
-      accounts.value = Array.from(choices.values())
+      const list = await api.accounts(clientKeyId.value, model.value, () => generation === catalogGeneration)
+      if (generation === catalogGeneration)
+        accounts.value = list
     }
     catch (error) {
       // 后台复查失败时保留上一次列表，提交和执行各自仍会重新验权。
@@ -368,6 +367,8 @@ function createDesk() {
 
   return reactive({
     page,
+    patrol,
+    patrolAccount,
     navigate,
     details,
     openReport,

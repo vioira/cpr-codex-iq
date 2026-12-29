@@ -79,4 +79,5 @@ source_kind="${1:-upload}"
 node tests/integration.mjs dist/*-x86_64-unknown-linux-gnu.tar.gz "$source_kind"
 if [[ "$source_kind" == upload ]]; then
   node tests/browser.mjs
+  node tests/patrol-browser.mjs
 fi

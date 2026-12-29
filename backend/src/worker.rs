@@ -5,7 +5,8 @@ use crate::{
     domain::{Job, Question, Status, now_ms},
     exam::{self, Report, Sample},
     gateway::{self, Failure, ROUND_LIMIT},
-    storage::Store,
+    patrol::Config,
+    storage::{PatrolCache, Store},
 };
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
@@ -26,6 +27,7 @@ use tokio::{
 #[derive(Default)]
 pub struct Queue {
     pub changes: Mutex<()>,
+    cache: PatrolCache,
     consumer: Mutex<()>,
     pub wake: Notify,
     live: SyncMutex<BTreeMap<u64, Live>>,
@@ -46,6 +48,16 @@ struct Live {
 enum Outcome {
     RefreshAccess(u64),
     Finished(Box<Report>, Result<(), Failure>),
+}
+
+enum Step {
+    Renew,
+    Wait(Option<u64>),
+    Due {
+        id: u64,
+        version: u64,
+        config: Config,
+    },
 }
 
 // CPR 在一次维护调用内冻结密钥身份，账号资料和密钥分组则可读到新值。
@@ -77,6 +89,10 @@ impl KeySnapshot {
 }
 
 impl Queue {
+    pub fn store<'a>(&'a self, host: &'a HostClient) -> Store<'a> {
+        Store(host, &self.cache)
+    }
+
     fn live(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, Live>> {
         self.live
             .lock()
@@ -99,14 +115,14 @@ impl Queue {
     ) -> Result<TypedReply<Empty>, PluginFault> {
         let _consumer = self.consumer.lock().await;
         let host = &call.host;
-        let store = Store(host);
+        let store = self.store(host);
         // 宿主在上一个维护调用的资源已经撤销后才会再调度
         {
             let _guard = self.changes.lock().await;
             self.live().clear();
             let (mut ledger, version) = store.load().await?;
             if ledger.interrupt() {
-                store.commit(&ledger, version).await?;
+                store.commit(&mut ledger, version).await?;
             }
         }
 
@@ -127,7 +143,22 @@ impl Queue {
         running: &mut JoinSet<Outcome>,
     ) -> Result<(), PluginFault> {
         let mut identities = HashMap::new();
-        while !self.dispatch(host, &mut identities, running).await? {
+        loop {
+            let next = match self.dispatch(host, &mut identities, running).await? {
+                Step::Renew => break,
+                Step::Due {
+                    id,
+                    version,
+                    config,
+                } => {
+                    self.prepare(host, id, version, &config).await?;
+                    continue;
+                }
+                Step::Wait(at) => at,
+            };
+            let delay = next
+                .map(|at| Duration::from_millis(at.saturating_sub(now_ms())))
+                .unwrap_or(Duration::from_secs(4 * 3600));
             if running.is_empty() {
                 // 空闲后归还冻结的 Key 快照，仍有任务时不能提前结束父调用。
                 let idle = if identities.is_empty() { 3 * 3600 } else { 90 };
@@ -136,7 +167,11 @@ impl Queue {
                     .unwrap_or_default()
                     .saturating_sub(Duration::from_secs(30))
                     .min(Duration::from_secs(idle));
-                if timeout(wait, self.wake.notified()).await.is_err() {
+                if timeout(wait.min(delay), self.wake.notified())
+                    .await
+                    .is_err()
+                    && wait <= delay
+                {
                     break;
                 }
                 continue;
@@ -145,31 +180,67 @@ impl Queue {
             tokio::select! {
                 biased;
                 Some(done) = running.join_next() => {
-                    if self.finish(&Store(host), done).await? {
+                    if self.finish(&self.store(host), done).await? {
                         break;
                     }
                 }
                 // 更改并行数、追加任务或继续队列时，即使当前账号还在测试也可补位。
                 _ = self.wake.notified() => {}
+                _ = tokio::time::sleep(delay) => {}
             }
         }
         Ok(())
     }
 
-    // 一次提交本轮所有启动项，提交成功后才允许发出请求。返回 true 时停止补位，
+    // 查询目录期间允许管理员暂停或编辑。版本、到期时间和状态必须仍然一致。
+    async fn prepare(
+        &self,
+        host: &HostClient,
+        id: u64,
+        version: u64,
+        config: &Config,
+    ) -> Result<(), PluginFault> {
+        let targets = catalog::patrol_targets(host, config, None)
+            .await
+            .map_err(gateway::explain);
+        let _guard = self.changes.lock().await;
+        let store = self.store(host);
+        let (mut ledger, rev) = store.load().await?;
+        let now = now_ms();
+        if !ledger.paused
+            && ledger.patrol.plan(id).is_some_and(|plan| {
+                plan.version == version && !plan.busy() && plan.next_at.is_some_and(|at| at <= now)
+            })
+        {
+            ledger
+                .start_patrol(id, targets, None, now)
+                .map_err(|_| gateway::invalid())?;
+            store.commit(&mut ledger, rev).await?;
+        }
+        Ok(())
+    }
+
+    // 一次提交本轮所有启动项，提交成功后才允许发出请求。预算不足时停止补位，
     // 等待其他账号正常收尾，再由宿主回收此维护调用的资源。
     async fn dispatch(
         self: &Arc<Self>,
         host: &HostClient,
         identities: &mut HashMap<String, Arc<KeySnapshot>>,
         running: &mut JoinSet<Outcome>,
-    ) -> Result<bool, PluginFault> {
+    ) -> Result<Step, PluginFault> {
         let _guard = self.changes.lock().await;
-        let store = Store(host);
+        let store = self.store(host);
         let (mut ledger, version) = store.load().await?;
         if ledger.paused {
-            return Ok(false);
+            return Ok(Step::Wait(None));
         }
+        let now = now_ms();
+        for plan in &mut ledger.patrol.plans {
+            if plan.busy() {
+                plan.advance(now);
+            }
+        }
+        ledger.fill_patrol(now);
         let mut jobs = Vec::new();
         let mut renew = false;
         let sequence = ledger.sequence;
@@ -191,11 +262,14 @@ impl Queue {
             });
             jobs.push((job.start(), Arc::clone(snapshot)));
         }
-        if jobs.is_empty() {
-            return Ok(renew);
+        if !jobs.is_empty() || ledger.patrol.plans.iter().any(|p| p.dirty) {
+            store.commit(&mut ledger, version).await?;
         }
-        store.commit(&ledger, version).await?;
         for (job, snapshot) in jobs {
+            let midnight = job
+                .patrol_id
+                .and_then(|id| ledger.patrol.plan(id))
+                .map(|p| p.next_midnight(job.created_at));
             let (stop, mut receiver) = watch::channel(false);
             self.live().insert(
                 job.id,
@@ -221,14 +295,55 @@ impl Queue {
                 if let Err(fault) = check {
                     return Outcome::Finished(report, Err(gateway::explain(fault).into()));
                 }
-                let outcome = queue.test(&host, &job, &mut receiver, &mut report).await;
+                let outcome = queue
+                    .test(&host, &job, &mut receiver, &mut report, midnight)
+                    .await;
                 if job.spec.question == Question::Fingerprint && !*receiver.borrow() {
                     report.fingerprint = crate::fingerprint::analyze(&report.samples).await;
                 }
                 Outcome::Finished(report, outcome)
             });
         }
-        Ok(renew)
+        if renew {
+            return Ok(Step::Renew);
+        }
+        if let Some(plan) = ledger
+            .patrol
+            .plans
+            .iter()
+            .find(|p| !p.busy() && p.next_at.is_some_and(|at| at <= now))
+        {
+            if host
+                .remaining_budget()
+                .is_none_or(|budget| budget < Duration::from_secs(120))
+            {
+                return Ok(Step::Renew);
+            }
+            return Ok(Step::Due {
+                id: plan.id,
+                version: plan.version,
+                config: plan.config.clone(),
+            });
+        }
+        Ok(Step::Wait(ledger.patrol.next_at()))
+    }
+
+    async fn reserve_new_day(&self, host: &HostClient, id: u64) -> Result<(), Failure> {
+        let _guard = self.changes.lock().await;
+        let store = self.store(host);
+        let (mut ledger, version) = store.load().await.map_err(gateway::explain)?;
+        if !ledger
+            .patrol
+            .plan_mut(id)
+            .is_some_and(|p| p.reserve_after_midnight(now_ms()))
+        {
+            return Err(String::from("新一天的请求额度不足，未继续发送").into());
+        }
+        store
+            .commit(&mut ledger, version)
+            .await
+            .map_err(gateway::explain)?;
+        Ok(())
     }
 
     async fn test(
@@ -237,11 +352,17 @@ impl Queue {
         job: &Job,
         stop: &mut watch::Receiver<bool>,
         report: &mut Report,
+        midnight: Option<u64>,
     ) -> Result<(), Failure> {
         let rounds = exam::rounds(job.spec.question)?;
         for (index, round) in rounds.into_iter().enumerate() {
             if *stop.borrow() {
                 return Err(String::from("已取消").into());
+            }
+            if let (Some(id), Some(end)) = (job.patrol_id, midnight)
+                && now_ms() >= end
+            {
+                self.reserve_new_day(host, id).await?;
             }
             let progress = |chars| {
                 if let Some(live) = self.live().get_mut(&job.id) {
@@ -288,7 +409,7 @@ impl Queue {
         let (mut ledger, version) = store.load().await?;
         let (mut report, outcome) = match done {
             Outcome::RefreshAccess(id) if ledger.defer_unstarted(id) => {
-                store.commit(&ledger, version).await?;
+                store.commit(&mut ledger, version).await?;
                 self.live().remove(&id);
                 return Ok(true);
             }
@@ -312,15 +433,28 @@ impl Queue {
             job.status = Status::Completed;
         }
         if !report.samples.is_empty() {
-            let slot = ledger.free_slot().ok_or_else(gateway::invalid)?;
-            if store.save_report(slot, &report).await.is_ok() {
+            let patrol = job.patrol_id.is_some();
+            let slot = if patrol {
+                ledger.patrol.free_slot()
+            } else {
+                ledger.free_slot()
+            }
+            .ok_or_else(gateway::invalid)?;
+            if store.save_report(slot, &report, patrol).await.is_ok() {
                 job.slot = Some(slot);
             } else {
                 job.summary.push_str(" · 详情保存失败");
             }
         }
-        ledger.archive(job);
-        store.commit(&ledger, version).await?;
+        if job.patrol_id.is_some() {
+            ledger.patrol.record(job, Some(&report));
+            if ledger.pending.is_empty() && !ledger.patrol.busy() {
+                ledger.paused = false;
+            }
+        } else {
+            ledger.archive(job);
+        }
+        store.commit(&mut ledger, version).await?;
         self.live().remove(&report.id);
         Ok(retire)
     }

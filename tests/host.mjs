@@ -151,7 +151,7 @@ export async function connect(archive, source = 'upload') {
   })
   api.idle = () => eventually('队列完成', async () => {
     const state = await api('status')
-    return !state.pending.length && state
+    return !state.pending.length && !state.patrolActive && state
   }, 45000)
   api.batch = (question, indices, effort = 'auto') => ({
     nonce: randomUUID(),

@@ -4,7 +4,7 @@
   "name": "codex-iq",
   "displayName": "Codex 账号测评",
   "version": "0.1.8",
-  "description": "批量测试 Codex 账号的推理、模型指纹、SVG 绘图与视觉拼图表现，支持 1 至 5 个账号并行",
+  "description": "批量测评与定时巡检 Codex 账号的推理、指纹、绘图与视觉表现，支持异常追踪和 1 至 5 个账号并行",
   "license": "Apache-2.0",
   "engines": { "codex-proxy-rs": ">=3.70.0, <4.0.0" },
   "runtime": "trustedProcess",
@@ -35,6 +35,22 @@
       "schemaVersion": 1,
       "schema": { "type": "object" },
       "maximumRecords": 102,
+      "maximumBytes": 16777216,
+      "maximumValueBytes": 262144
+    },
+    {
+      "namespace": "patrol",
+      "schemaVersion": 1,
+      "schema": { "type": "object" },
+      "maximumRecords": 200,
+      "maximumBytes": 16777216,
+      "maximumValueBytes": 262144
+    },
+    {
+      "namespace": "patrol-reports",
+      "schemaVersion": 1,
+      "schema": { "type": "object" },
+      "maximumRecords": 101,
       "maximumBytes": 16777216,
       "maximumValueBytes": 262144
     }

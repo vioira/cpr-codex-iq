@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { connect, eventually, mock } from './host.mjs'
+import { verifyPatrol } from './patrol.mjs'
 
 const api = await connect(process.argv[2], process.argv[3])
 const state = await api.idle()
@@ -319,3 +320,5 @@ if (process.argv[2]) {
 }
 await configure({})
 console.log('✓ 失败隔离、缺失用量及历史版本保护')
+if (process.argv[2])
+  await verifyPatrol(api, process.argv[3] === 'upload')

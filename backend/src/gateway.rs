@@ -52,6 +52,9 @@ pub fn explain(fault: PluginFault) -> String {
         ErrorCode::Rejected => "账号不在可用范围，请检查权限和模型授权",
         ErrorCode::InvalidInput => "请求未通过校验，请检查模型、推理强度和题目类型",
         ErrorCode::PermissionDenied => "访问被拒绝，请检查客户端密钥和账号权限",
+        ErrorCode::Capacity if fault.message == crate::catalog::PATROL_CAPACITY => {
+            crate::catalog::PATROL_CAPACITY
+        }
         ErrorCode::Capacity => "暂无可用容量，请检查账号状态、限流与余额",
         ErrorCode::Timeout => "请求超时，请检查上游和网络",
         ErrorCode::Cancelled => "请求已取消",

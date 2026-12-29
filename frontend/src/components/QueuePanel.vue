@@ -11,6 +11,9 @@ defineProps<{ jobId?: number }>()
 const desk = useDesk()
 const list = useTemplateRef('list')
 const paused = computed(() => desk.snapshot?.paused ?? false)
+const patrolActive = computed(() => desk.snapshot?.patrolActive)
+const hasWork = computed(() => desk.pending.length > 0 || patrolActive.value)
+const waiting = computed(() => desk.patrol.rows.filter(row => row.member.waiting).length)
 const confirm = ref<{ action: Action, label: string }>()
 const queued = computed(() => desk.pending.filter(job => job.status === 'queued'))
 const active = computed(() => desk.pending.length - queued.value.length)
@@ -59,7 +62,9 @@ function cancelAll() {
     return
   confirm.value = {
     action: { action: 'cancelAll', revision: desk.snapshot.revision },
-    label: `停止队列中的全部 ${desk.pending.length} 个账号？已发出的请求可能产生用量`,
+    label: patrolActive.value
+      ? '停止全部手动测试和当前巡检，包括还未入队的账号？后续定时计划将保留，已发出的请求可能产生用量'
+      : `停止队列中的全部 ${desk.pending.length} 个账号？已发出的请求可能产生用量`,
   }
 }
 async function accept() {
@@ -88,7 +93,7 @@ watch(() => desk.snapshot?.revision, () => {
           测试队列
         </h2>
         <span v-if="desk.pending.length" class="count" role="status">{{ active }} 进行中 · {{ queued.length }} 排队</span>
-        <div v-if="desk.pending.length" class="ml-auto flex items-center gap-1">
+        <div v-if="hasWork" class="ml-auto flex items-center gap-1">
           <ZButton
             size="small" variant="text" :icon="paused ? Play : Pause"
             :disabled="!!desk.busy" @click="desk.control({ action: paused ? 'resume' : 'pause' })"
@@ -96,7 +101,7 @@ watch(() => desk.snapshot?.revision, () => {
             {{ paused ? '继续' : '暂停' }}
           </ZButton>
           <ZButton
-            v-if="desk.pending.length > 1" size="small" type="danger" variant="text" :disabled="!!desk.busy"
+            v-if="desk.pending.length > 1 || patrolActive" size="small" type="danger" variant="text" :disabled="!!desk.busy"
             @click="cancelAll"
           >
             停止全部
@@ -106,7 +111,7 @@ watch(() => desk.snapshot?.revision, () => {
           <Layers :size="15" aria-hidden="true" />并行数 {{ desk.concurrency }}
         </span>
       </header>
-      <div v-if="!desk.pending.length" class="flex flex-col gap-1 rounded-z-lg bg-z-fill-alter px-4 py-3.5 leading-relaxed">
+      <div v-if="!hasWork" class="flex flex-col gap-1 rounded-z-lg bg-z-fill-alter px-4 py-3.5 leading-relaxed">
         <strong>{{ desk.loading ? '正在同步队列…' : '暂无进行中的测试' }}</strong>
         <span class="text-z-sm text-z-text-secondary">最多同时测试 {{ desk.concurrency }} 个账号，关闭页面后仍会继续执行</span>
       </div>
@@ -128,6 +133,12 @@ watch(() => desk.snapshot?.revision, () => {
         <p v-else-if="active > desk.concurrency" class="mb-2 rounded-z bg-z-fill-alter px-3 py-2 text-z-sm text-z-text-secondary">
           并行数已调至 {{ desk.concurrency }}，已启动的测试会继续完成
         </p>
+        <div v-if="patrolActive" class="mb-2 flex flex-wrap items-center justify-between gap-1 rounded-z bg-z-fill-alter px-3 py-1.5 text-z-sm text-z-text-secondary">
+          <span>自动巡检{{ waiting ? ` · 还有 ${waiting} 项等待入队` : '进行中' }}</span>
+          <ZButton variant="link" size="small" type="primary" @click="desk.navigate('patrol')">
+            查看巡检
+          </ZButton>
+        </div>
         <ol ref="list" class="cp-scrollbar space-y-1.5 overflow-y-auto">
           <li v-for="(job, index) in desk.pending" :key="job.id" :aria-current="job.id === jobId || undefined">
             <div v-if="hasMultiple && job.batch !== desk.pending[index - 1]?.batch" class="flex items-center justify-between px-1 text-z-sm text-z-text-secondary">
@@ -150,7 +161,7 @@ watch(() => desk.snapshot?.revision, () => {
                   <span class="shrink-0 text-z-sm font-emphasis">{{ statuses[job.status] }}</span>
                 </div>
                 <div class="flex flex-wrap justify-between gap-x-2 text-z-sm text-z-text-secondary">
-                  <span class="truncate">{{ questionLabel(job) }} · {{ job.spec.model }} · {{ efforts[job.spec.effort] }}</span>
+                  <span class="truncate">{{ job.patrolId ? '巡检 · ' : '' }}{{ questionLabel(job) }} · {{ job.spec.model }} · {{ efforts[job.spec.effort] }}</span>
                   <span v-if="job.status !== 'queued'" class="tabular-nums">{{ progressText(job) }}</span>
                 </div>
               </div>

@@ -1,8 +1,9 @@
 //! 按宿主可见目录和 Key 权限筛选 OpenAI 账号，不读取原始密钥与账号凭据
 
 use crate::{
-    domain::{Account, Spec},
+    domain::{Account, Spec, identifier},
     gateway::{call, invalid},
+    patrol::{Config, MAX_MEMBERS},
 };
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
@@ -155,12 +156,7 @@ pub struct Selection {
     pub updated_at_ms: i64,
 }
 
-// 重新核验当前 Key 状态、模型和人员选择，不接受页面提交的名称或权限结论
-pub async fn select(
-    host: &HostClient,
-    spec: &Spec,
-    ids: &[String],
-) -> Result<Selection, PluginFault> {
+async fn verify_key(host: &HostClient, spec: &Spec) -> Result<Vec<String>, PluginFault> {
     let key = &spec.client_key_id;
     let facts = host
         .key_facts(ClientKeyFactsQuery {
@@ -179,6 +175,78 @@ pub async fn select(
             "所选模型不在当前目录中",
         ));
     }
+    Ok(facts.group_ids)
+}
+
+pub const PATROL_CAPACITY: &str = "巡检可用账号超过 1000 个，请指定账号";
+
+// 每轮从宿主重新取名单。只返回当前可用账号，固定名单中缺少的账号由计划单独计数。
+pub async fn patrol_targets(
+    host: &HostClient,
+    config: &Config,
+    only: Option<&str>,
+) -> Result<Vec<Account>, PluginFault> {
+    let spec = &config.spec;
+    verify_key(host, spec).await?;
+    let selected = if let Some(id) = only {
+        Some(HashSet::from([id]))
+    } else {
+        config
+            .scope
+            .ids()
+            .map(|ids| ids.iter().map(String::as_str).collect())
+    };
+    let mut accounts = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cursors = HashSet::new();
+    let mut cursor = None;
+    loop {
+        let page = account_page(
+            host,
+            &spec.client_key_id,
+            &spec.model,
+            cursor,
+            selected.as_ref(),
+        )
+        .await?;
+        for choice in page.accounts {
+            if choice.enabled
+                && choice.allowed
+                && identifier(&choice.account.id)
+                && seen.insert(choice.account.id.clone())
+            {
+                accounts.push(choice.account);
+                if accounts.len() > MAX_MEMBERS {
+                    return Err(PluginFault::new(ErrorCode::Capacity, PATROL_CAPACITY));
+                }
+            }
+        }
+        let Some(next) = page.next_cursor else { break };
+        if !cursors.insert(next.clone()) {
+            return Err(invalid());
+        }
+        if selected
+            .as_ref()
+            .is_some_and(|ids| ids.len() == accounts.len())
+        {
+            break;
+        }
+        cursor = Some(next);
+    }
+    if let Some(ids) = config.scope.ids() {
+        accounts.sort_by_key(|a| ids.iter().position(|id| id == &a.id));
+    }
+    Ok(accounts)
+}
+
+// 重新核验当前 Key 状态、模型和人员选择，不接受页面提交的名称或权限结论
+pub async fn select(
+    host: &HostClient,
+    spec: &Spec,
+    ids: &[String],
+) -> Result<Selection, PluginFault> {
+    let key = &spec.client_key_id;
+    let key_groups = verify_key(host, spec).await?;
     let mut cursor = None;
     let mut updated_at_ms = 0;
     let mut candidates = HashMap::with_capacity(ids.len());
@@ -208,7 +276,7 @@ pub async fn select(
         .collect::<Result<_, _>>()?;
     Ok(Selection {
         accounts,
-        key_groups: facts.group_ids,
+        key_groups,
         updated_at_ms,
     })
 }
