@@ -5,11 +5,11 @@
 
 适用于 [codex-proxy-rs](https://github.com/zyycn/codex-proxy-rs) 的独立插件。在管理台挑选题目、客户端密钥、模型和推理强度，单独测试一个账号，或编排一批账号的启动顺序。最多可同时测试 5 个账号，可在不同页面或浏览器继续查看同一实例的进度。
 
-当前源码已支持[自动巡检](#自动巡检)，按计划检查账号、跟踪异常并查看恢复情况。此功能尚未包含在下方的稳定版 v0.1.8 中。
+从 v0.2.0 起，可在[自动巡检](#自动巡检)中按计划检查账号、跟踪异常并查看恢复情况。新计划默认暂停，确认启用后才会定时执行。
 
-![官方管理台中的测评页，使用模拟账号和测试数据](docs/desktop.png)
+![官方管理台中的自动巡检页，使用模拟账号和测试数据](docs/patrol.png)
 
-图为旧版布局中的并行测试示例，两个模拟账号正在测试，另一个正在排队。每次成功构建还提供账号总表、批次编排、深色模式、手机布局和各类结果详情的截图。
+图中两个计划分别检查推理表现和模型指纹。每次成功构建还提供账号总表、批次编排、深色模式、手机布局和各类结果详情的截图。
 
 ## 下载和安装
 
@@ -17,23 +17,23 @@
 
 | CPR 版本 | 插件版本 | RPC 协议 |
 | --- | --- | --- |
-| [3.70.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0) | [v0.1.8](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.1.8) | 9 |
+| [3.70.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0) | [v0.2.0](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.2.0) | 9 |
 | 3.67.0 至 3.69.0 | [v0.1.7](https://github.com/vioira/cpr-codex-iq/releases/tag/v0.1.7) | 7 |
 
-**升级 CPR 后出现 `package_unloadable`** 时，请保留原配置。安装对应平台的新版包，再到 **插件详情 → 版本列表** 选择 `0.1.8` 并确认切换。若原实例已停用，切换后重新启用。切勿卸载插件或删除配置，这些操作会删除私有数据。详见[宿主的版本切换说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/docs/plugins.md#版本与设置)。
+**从旧版升级，或升级 CPR 后出现 `package_unloadable`** 时，请保留原配置。安装对应平台的新版包，再到 **插件详情 → 版本列表** 选择 `0.2.0` 并确认切换。若原实例已停用，切换后重新启用。切勿卸载插件或删除配置，这些操作会删除私有数据。详见[宿主的版本切换说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.70.0/docs/plugins.md#版本与设置)。
 
 打开 CPR 管理台的 **插件管理 → 安装插件**。三种方式任选其一，无需登录 GitHub。
 
 | 安装方式 | 操作 |
 | --- | --- |
-| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.1.8` 固定此版本。查询后选择对应平台的包。 |
+| **GitHub（推荐）** | 仓库填 `vioira/cpr-codex-iq`，版本标签留空查最新稳定版，或填 `v0.2.0` 固定此版本。查询后选择对应平台的包。 |
 | **URL** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)的下载表中复制安装包链接，粘贴到「下载 URL」，选择「无需认证」。 |
 | **上传包** | 在[最新稳定版](https://github.com/vioira/cpr-codex-iq/releases/latest)下载对应的 `.tar.gz` 并原样上传，无需解压。不要选择 GitHub 自动生成的 Source code 源码包。 |
 
-例如，Linux x86_64 的 `v0.1.8` 固定下载地址为
+例如，Linux x86_64 的 `v0.2.0` 固定下载地址为
 
 ```text
-https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.8/cpr.codex-iq-0.1.8-x86_64-unknown-linux-gnu.tar.gz
+https://github.com/vioira/cpr-codex-iq/releases/download/v0.2.0/cpr.codex-iq-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 按 **CPR 服务端** 的系统和架构匹配文件名后缀。Docker 部署以容器为准，通常选 Linux。
@@ -46,9 +46,9 @@ https://github.com/vioira/cpr-codex-iq/releases/download/v0.1.8/cpr.codex-iq-0.1
 
 点击「下一步」，核对插件 ID `cpr.codex-iq`、版本、平台和 SHA-256。同一 Release 的 `checksums.txt` 中，文件名左侧的 64 位十六进制摘要可填入「校验摘要」。插件以宿主身份运行（`trustedProcess`），只在信任来源后确认安装。
 
-v0.1.8 要求 CPR `>=3.70.0, <4.0.0` 且支持 RPC 9 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
+v0.2.0 要求 CPR `>=3.70.0, <4.0.0` 且支持 RPC 9 和管理页桥接 v2。首次安装后打开 **Codex 账号测评**，使用宿主已配置的客户端密钥及 OpenAI 账号，无需额外服务或明文密钥。
 
-已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.1.8`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
+已使用旧 Actions 测试包 `1.0.x` 的用户请手动安装并在版本列表确认切换到 `0.2.0`。若从上传包改用 GitHub，请先在插件详情中修改下载来源。
 
 ## 使用
 
