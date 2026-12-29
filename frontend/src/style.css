@@ -25,27 +25,10 @@ main {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.work-grid {
-  display: grid;
-  min-width: 0;
-  min-height: 0;
-  gap: calc(4 * var(--spacing));
-  grid-template-columns: minmax(0, 1fr);
-}
-
 @media (min-width: 880px) {
   .home {
     height: min(var(--plugin-viewport-height, 100dvh), 62rem);
     grid-template-rows: auto auto minmax(20rem, 1fr);
-  }
-  .work-grid {
-    grid-template-columns: minmax(0, 1.8fr) minmax(345px, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-}
-@media (min-width: 880px) and (max-width: 1130px) {
-  .work-grid {
-    grid-template-columns: minmax(0, 1.58fr) minmax(325px, 1fr);
   }
 }
 

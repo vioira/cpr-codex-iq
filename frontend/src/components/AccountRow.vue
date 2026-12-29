@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import type { Choice, Job } from '../types'
-import { ZAvatar, ZCheckbox } from '@codex-proxy/ui'
-import { CircleAlert, Clock3, LoaderCircle } from '@lucide/vue'
-import { computed } from 'vue'
+import type { AccountHistory } from '../selection'
+import type { Choice } from '../types'
+import { ZAvatar, ZButton, ZCheckbox, ZIconButton } from '@codex-proxy/ui'
+import { ChevronDown, CircleAlert, Clock3, LoaderCircle, Play, Plus } from '@lucide/vue'
+import { computed, ref, useId } from 'vue'
 import { useDesk } from '../desk'
-import { accountSubtitle, questionLabel, resultLabel, statuses, summaryTone } from '../display'
+import { accountSubtitle, efforts, formatTime, jobTime, questionLabel, statuses, topics } from '../display'
 import { accountRestriction } from '../selection'
+import AccountResults from './AccountResults.vue'
+import ResultTag from './ResultTag.vue'
 
 const props = defineProps<{
   account: Choice
   order?: number
-  latest?: Job
+  records?: AccountHistory
   disabled: boolean
+  starting: boolean
+  expanded: boolean
 }>()
-const emit = defineEmits<{ toggle: [checked: boolean, range: boolean] }>()
+const emit = defineEmits<{ toggle: [checked: boolean, range: boolean], start: [], expand: [], showQueue: [jobId: number] }>()
 const desk = useDesk()
+const detailsId = useId()
+const showAll = ref(false)
 const active = computed(() => desk.occupied.get(props.account.id))
 const name = computed(() => props.account.name || props.account.id)
 const secondary = computed(() => accountSubtitle(props.account))
@@ -25,7 +32,7 @@ const description = computed(() => {
   if (restriction.value)
     return restriction.value.hint
   return props.order
-    ? `按勾选顺序第 ${props.order} 位`
+    ? `启动顺序第 ${props.order} 位`
     : '可选'
 })
 const accents = ['blue', 'green', 'amber', 'red']
@@ -33,13 +40,10 @@ const accent = computed(() => {
   const n = Array.from(props.account.id).reduce((sum, c) => sum + c.charCodeAt(0), 0)
   return accents[n % accents.length]
 })
-const tones = {
-  danger: 'text-z-error-text',
-  warning: 'text-z-warning-text',
-  primary: 'text-z-primary-text',
-  success: 'text-z-success-text',
-  default: 'text-z-text-secondary',
-}
+const history = computed(() => props.records?.all ?? [])
+const recent = computed(() => showAll.value
+  ? history.value
+  : history.value.slice(0, 3))
 // checkbox 的 change 事件不包含 Shift 状态，取同次点击的修饰键。
 let extend = false
 function rememberShift(event: MouseEvent) {
@@ -48,105 +52,154 @@ function rememberShift(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="account-line grid items-center rounded-z" :class="{ chosen: order }">
-    <ZCheckbox
-      class="account-row" :model-value="!!order" :aria-label="name" :disabled="disabled"
-      :aria-description="description"
-      @click="rememberShift" @update:model-value="emit('toggle', $event, extend)"
-    >
-      <template #label>
-        <span class="identity flex min-w-0 items-center gap-2.5">
-          <ZAvatar :size="32" shape="square" class="avatar" :class="accent" aria-hidden="true">
-            {{ name.slice(0, 1).toUpperCase() }}
-          </ZAvatar>
-          <span class="min-w-0 leading-snug">
-            <span class="block truncate font-bold" :title="name">{{ name }}</span>
-            <span class="block truncate text-z-xs font-medium text-z-text-secondary" :title="secondary">{{ secondary }}</span>
+  <div class="account-entry">
+    <div class="account-line grid items-center" :class="{ chosen: order }">
+      <ZCheckbox
+        class="account-row" :model-value="!!order" :aria-label="name" :disabled="disabled"
+        :aria-description="description"
+        @click="rememberShift" @update:model-value="emit('toggle', $event, extend)"
+      >
+        <template #label>
+          <span class="identity flex min-w-0 items-center gap-2.5">
+            <ZAvatar :size="32" shape="square" class="avatar" :class="accent" aria-hidden="true">
+              {{ name.slice(0, 1).toUpperCase() }}
+            </ZAvatar>
+            <span class="min-w-0 leading-snug">
+              <span class="block truncate font-bold" :title="name">{{ name }}</span>
+              <span class="mt-0.5 flex min-w-0 items-center gap-2 text-z-xs font-medium text-z-text-secondary">
+                <span v-if="active" class="state" :class="active.status === 'queued' ? 'text-z-warning-text' : 'text-z-primary-text'" :title="questionLabel(active)">
+                  <Clock3 v-if="active.status === 'queued'" :size="12" aria-hidden="true" />
+                  <LoaderCircle v-else class="animate-spin motion-reduce:animate-none" :size="12" aria-hidden="true" />
+                  {{ statuses[active.status] }}
+                </span>
+                <span v-else-if="restriction" class="state" :title="restriction.hint">
+                  <CircleAlert :size="12" aria-hidden="true" />{{ restriction.label }}
+                </span>
+                <span v-else class="state text-z-success-text"><span class="size-1.5 rounded-full bg-z-success" />可选</span>
+                <span class="truncate" :title="secondary">{{ active ? questionLabel(active) : secondary }}</span>
+              </span>
+            </span>
           </span>
-        </span>
-        <span
-          v-if="active" class="state" :class="active.status === 'queued' ? 'text-z-warning-text' : 'text-z-primary-text'"
-          :title="questionLabel(active)"
+        </template>
+      </ZCheckbox>
+      <AccountResults :name="name" :matching="records?.matching ?? []" />
+      <div class="actions flex items-center justify-between gap-1">
+        <button
+          v-if="active" type="button" class="min-h-8 flex-1 rounded-z text-z-sm font-emphasis text-z-primary-text hover:bg-z-primary-container"
+          :aria-label="`查看 ${name} 的进度`" :title="description" aria-haspopup="dialog" @click="emit('showQueue', active.id)"
         >
-          <Clock3 v-if="active.status === 'queued'" :size="13" aria-hidden="true" />
-          <LoaderCircle v-else class="animate-spin motion-reduce:animate-none" :size="13" aria-hidden="true" />
-          {{ statuses[active.status] }}
+          看进度
+        </button>
+        <button
+          v-else-if="restriction" type="button" class="min-h-8 flex-1 rounded-z text-z-sm text-z-text-secondary hover:bg-z-fill-secondary"
+          :aria-expanded="expanded" :aria-controls="detailsId" @click="emit('expand')"
+        >
+          受限原因
+        </button>
+        <button
+          v-else-if="desk.selection.length" type="button"
+          class="flex min-h-8 flex-1 items-center justify-center gap-1 rounded-z text-z-sm font-emphasis text-z-primary-text enabled:hover:bg-z-primary-container disabled:text-z-text-disabled"
+          :aria-label="`${order ? '取消选择' : '加入选择'} ${name}`" :disabled="disabled" @click="emit('toggle', !order, $event.shiftKey)"
+        >
+          <template v-if="order">
+            <span class="sequence">{{ order }}</span>取消
+          </template>
+          <template v-else>
+            <Plus :size="14" aria-hidden="true" /> 加入
+          </template>
+        </button>
+        <ZButton
+          v-else class="run" size="small" type="primary" variant="plain" :icon="Play"
+          :loading="starting" :disabled="disabled || !desk.canStartSingle" :aria-label="`测试 ${name}`"
+          :title="`${questionLabel(desk)} · 预计 ${topics[desk.question].calls} 次请求，计入密钥用量`"
+          @click="emit('start')"
+        >
+          测试
+        </ZButton>
+        <ZIconButton
+          size="small" :aria-label="`${expanded ? '收起' : '展开'} ${name} 的近期记录`"
+          :aria-expanded="expanded" :aria-controls="detailsId" @click="emit('expand')"
+        >
+          <ChevronDown :size="15" :class="{ 'rotate-180': expanded }" />
+        </ZIconButton>
+      </div>
+    </div>
+    <section v-if="expanded" :id="detailsId" class="mb-2 grid min-w-0 gap-1 rounded-z-lg bg-z-fill-alter p-2.5" :aria-label="`${name} 的近期记录`">
+      <p v-if="restriction" class="mb-1 rounded-z bg-z-warning-container px-3 py-2 text-z-sm text-z-warning-on-container">
+        {{ restriction.hint }}
+      </p>
+      <div class="flex items-center justify-between gap-1 px-1 text-z-sm text-z-text-secondary">
+        <strong>近期记录 · 所有题目</strong>
+        <ZButton v-if="history.length > 3" variant="link" type="primary" size="small" @click="showAll = !showAll">
+          {{ showAll ? '收起' : `显示全部 ${history.length} 条` }}
+        </ZButton>
+      </div>
+      <p v-if="!history.length" class="p-1 text-z-sm text-z-text-secondary">
+        还没有测试记录
+      </p>
+      <button
+        v-for="job in recent" :key="job.id" type="button" aria-haspopup="dialog"
+        class="flex min-w-0 items-center gap-2 rounded-z p-1.5 text-left hover:bg-z-fill-secondary"
+        @click="desk.openReport(job, history)"
+      >
+        <span class="grid size-7 shrink-0 place-items-center rounded-z" :class="topics[job.spec.question].tone">
+          <component :is="topics[job.spec.question].icon" :size="15" aria-hidden="true" />
         </span>
-        <span v-else-if="restriction" class="state text-z-text-secondary" :title="restriction.hint">
-          <CircleAlert :size="13" aria-hidden="true" class="max-[571px]:hidden" />{{ restriction.label }}
+        <span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
+          <strong class="text-z-sm">{{ questionLabel(job) }}</strong>
+          <span class="truncate text-z-xs text-z-text-secondary">{{ job.spec.model }} · {{ efforts[job.spec.effort] }}</span>
+          <span class="text-z-xs tabular-nums text-z-text-secondary">{{ formatTime(job.finishedAt) }} · {{ jobTime(job) }}</span>
         </span>
-        <span v-else class="state text-z-success-text"><span class="size-1.5 rounded-full bg-z-success" />可选</span>
-        <span v-if="order" class="sequence rounded-full bg-z-primary font-bold text-z-text-light-solid">{{ order }}</span>
-        <span v-else class="sequence text-z-text-tertiary">—</span>
-      </template>
-    </ZCheckbox>
-    <button
-      v-if="latest" type="button" class="last-result truncate rounded-z-sm text-left font-bold hover:underline"
-      :class="tones[summaryTone(latest)]" :title="`${questionLabel(latest)} · ${resultLabel(latest)}`"
-      :aria-label="`查看 ${name} 的最近结果`" aria-haspopup="dialog" @click="desk.openReport(latest)"
-    >
-      {{ resultLabel(latest) }}
-    </button>
-    <span v-else class="last-result pointer-events-none text-z-text-secondary">暂无记录</span>
+        <span class="max-w-[38%]"><ResultTag :job="job" /></span>
+      </button>
+    </section>
   </div>
 </template>
 
 <style scoped>
+.account-entry + .account-entry {
+  border-top: 1px solid var(--z-color-border-secondary);
+}
 .account-line {
   grid-template-columns: var(--columns);
   column-gap: var(--column-gap);
-  margin-block: 2px;
+  padding-inline: var(--inset);
+  min-height: var(--row-height, 64px);
 }
 .account-row {
-  display: grid;
-  grid-template-columns: subgrid;
-  grid-column: 1 / -1;
-  grid-row: 1;
-  min-height: var(--row-height, 54px);
-}
-.account-row :deep(> span:last-child) {
-  display: contents;
-}
-.account-row :deep(> span:first-of-type) {
-  justify-self: end;
+  align-self: stretch;
+  min-width: 0;
 }
 .account-line:not(.chosen):has(input:enabled):hover {
   background: var(--z-color-fill-alter);
 }
 .account-line.chosen {
-  background: var(--z-color-primary-container);
+  background: color-mix(in srgb, var(--z-color-primary-container) 68%, transparent);
 }
 .account-row:has(input:disabled) {
   opacity: 1;
 }
 .account-row:has(input:disabled) .identity {
-  opacity: 0.65;
+  opacity: 0.75;
 }
 .state {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  font-size: var(--z-font-size-sm);
+  gap: 4px;
 }
 .sequence {
-  grid-column: -2;
-  justify-self: center;
-  min-width: 22px;
+  min-width: 21px;
   padding-inline: 4px;
-  text-align: center;
-  line-height: 22px;
+  line-height: 21px;
+  background: var(--z-color-primary-container);
+  border-radius: 99px;
   font-size: var(--z-font-size-xs);
-  font-variant-numeric: tabular-nums;
+  font-weight: 700;
 }
-.last-result {
-  position: relative;
-  grid-area: 1 / 4;
-  font-size: var(--z-font-size-sm);
-  line-height: 34px;
-  min-width: 0;
-  justify-self: start;
-  max-width: 100%;
+.run {
+  flex: 1;
+  padding-inline: 6px;
 }
 .green {
   background: var(--z-color-success-container);
@@ -160,14 +213,24 @@ function rememberShift(event: MouseEvent) {
   background: var(--z-color-error-container);
   color: var(--z-color-error-on-container);
 }
-@media (max-width: 570px) {
-  .last-result {
-    display: none;
+@container accounts (max-width: 595px) {
+  .account-line {
+    padding-block: 6px;
+    grid-template-rows: minmax(40px, auto) auto;
+  }
+  .actions {
+    grid-area: 1 / 2;
   }
 }
-@media (max-width: 350px) {
+@container accounts (max-width: 410px) {
   .avatar {
     display: none;
+  }
+  .identity {
+    font-size: var(--z-font-size-sm);
+  }
+  .identity > span:last-child > span:last-child {
+    gap: 4px;
   }
 }
 </style>

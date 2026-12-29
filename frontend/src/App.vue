@@ -2,7 +2,7 @@
 import { ZButton, ZConfigProvider, ZDialog } from '@codex-proxy/ui'
 import { zhHans } from '@codex-proxy/ui/locale'
 import { ArrowUpRight, BookMarked, ChevronDown, History, ListChecks, SlidersHorizontal } from '@lucide/vue'
-import { onUnmounted, ref, watch } from 'vue'
+import { nextTick, onUnmounted, ref, watch } from 'vue'
 import { version } from '../../plugin.json'
 import Accounts from './components/Accounts.vue'
 import HistoryPage from './components/HistoryPage.vue'
@@ -19,19 +19,28 @@ const repository = 'https://github.com/vioira/cpr-codex-iq'
 const screen = window.matchMedia('(max-width: 879px)')
 const compact = ref(screen.matches)
 const settingsOpen = ref(false)
-const queueOpen = ref(false)
+const queue = ref<{ jobId?: number }>()
+let reportFromQueue = false
 
 function setLayout() {
   compact.value = screen.matches
-  queueOpen.value = false
 }
 screen.addEventListener('change', setLayout)
 onUnmounted(() => screen.removeEventListener('change', setLayout))
 
-watch([
-  () => desk.page,
-  () => desk.details,
-], () => queueOpen.value = false)
+watch(() => desk.page, () => queue.value = undefined)
+watch(() => desk.details, async (details) => {
+  if (details) {
+    reportFromQueue = !!queue.value
+    queue.value = undefined
+  }
+  else if (reportFromQueue) {
+    // 最近结果所在的队列弹框已关闭，阅读完毕后返回页面上的队列入口。
+    reportFromQueue = false
+    await nextTick()
+    document.getElementById('view-queue')?.focus({ preventScroll: true })
+  }
+})
 watch(() => desk.catalogError, (error) => {
   if (error)
     settingsOpen.value = true
@@ -87,8 +96,8 @@ async function openRepository(event: MouseEvent) {
           </div>
           <div v-if="compact" class="quick-actions grid grid-cols-2 gap-2">
             <ZButton
-              :icon="ListChecks" aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`"
-              aria-haspopup="dialog" @click="queueOpen = true"
+              id="view-queue" :icon="ListChecks" aria-label="队列与结果" :aria-description="`队列中有 ${desk.pending.length} 个账号`"
+              aria-haspopup="dialog" @click="queue = {}"
             >
               队列与结果 <span v-if="desk.pending.length" class="count">{{ desk.pending.length }}</span>
             </ZButton>
@@ -110,15 +119,12 @@ async function openRepository(event: MouseEvent) {
           </button>
           <Settings v-show="!compact || settingsOpen" id="settings" />
         </div>
-        <div class="work-grid">
-          <Accounts @submitted="queueOpen = compact && desk.page === 'home'" />
-          <QueuePanel v-if="!compact" />
-        </div>
+        <Accounts :compact="compact" @show-queue="queue = { jobId: $event }" />
       </section>
       <HistoryPage v-if="desk.page === 'history'" />
     </main>
-    <ZDialog v-if="queueOpen" title="队列与结果" width="30rem" :model-value="true" :draggable="false" @closed="queueOpen = false">
-      <QueuePanel popup />
+    <ZDialog v-if="queue" title="队列与结果" width="30rem" :model-value="true" :draggable="false" @closed="queue = undefined">
+      <QueuePanel :job-id="queue.jobId" />
     </ZDialog>
     <ReportDialog v-if="desk.details" v-bind="desk.details" />
   </ZConfigProvider>

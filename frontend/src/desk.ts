@@ -4,7 +4,7 @@ import type { AccountPage, Action, Choice, ClientKey, Effort, Job, Prompts, Ques
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef } from 'vue'
 import { api, ApiError, errorText } from './api'
 import { nonce, topics } from './display'
-import { accountRestriction, availableSelection } from './selection'
+import { accountRestriction, availableSelection, permitted } from './selection'
 
 const key: InjectionKey<ReturnType<typeof createDesk>> = Symbol('evaluation')
 type Page = 'home' | 'history'
@@ -53,6 +53,9 @@ function createDesk() {
   const occupied = computed(() => new Map(pending.value.map(j => [j.account.id, j])))
   const capacity = computed(() => Math.max(0, (snapshot.value?.maxPending ?? 100) - pending.value.length))
   const estimated = computed(() => topics[question.value].calls * selection.value.length)
+  const accountsById = computed(() => new Map(accounts.value.map(a => [a.id, a])))
+  const selectedAccounts = computed(() => selection.value.map(id => accountsById.value.get(id)).filter(a => a !== undefined))
+  const keyName = computed(() => keys.value.find(k => k.id === clientKeyId.value)?.name)
   const spec = computed<Spec>(() => ({
     model: model.value,
     clientKeyId: clientKeyId.value,
@@ -60,9 +63,12 @@ function createDesk() {
     question: question.value,
     rp040: question.value === 'pompeii' && rp040.value,
   }))
-  const canStart = computed(() => !!snapshot.value && !loading.value && !busy.value && !catalogBusy.value
+  const ready = computed(() => !!snapshot.value && !loading.value && !busy.value && !catalogBusy.value
     && !syncError.value && !catalogError.value && !!spec.value.clientKeyId && !!spec.value.model
-    && selection.value.length > 0 && selection.value.length <= capacity.value)
+    && capacity.value > 0)
+  const canStart = computed(() => ready.value && selection.value.length > 0 && selection.value.length <= capacity.value
+    && selectedAccounts.value.length === selection.value.length)
+  const canStartSingle = computed(() => ready.value && !selection.value.length)
 
   let catalogGeneration = 0
   let nextAccessCheck = 0
@@ -267,12 +273,20 @@ function createDesk() {
     }
   }
 
-  async function start() {
-    if (!canStart.value)
+  async function start(singleId?: string) {
+    if (singleId !== undefined) {
+      const account = accountsById.value.get(singleId)
+      if (!canStartSingle.value || !account || !permitted(account, occupied.value))
+        return false
+    }
+    else if (!canStart.value) {
       return false
+    }
     const payload = {
       spec: spec.value,
-      accountIds: [...selection.value],
+      accountIds: singleId === undefined
+        ? [...selection.value]
+        : [singleId],
     }
     const fingerprint = JSON.stringify(payload)
     if (!lastRequest || JSON.stringify({ spec: lastRequest.spec, accountIds: lastRequest.accountIds }) !== fingerprint) {
@@ -384,8 +398,11 @@ function createDesk() {
     occupied,
     capacity,
     estimated,
+    selectedAccounts,
+    keyName,
     spec,
     canStart,
+    canStartSingle,
     sync,
     configure,
     start,

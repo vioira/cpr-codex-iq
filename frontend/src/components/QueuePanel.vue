@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import type { Action, Job } from '../types'
-import { ZButton, ZCard, ZEmpty, ZIconButton } from '@codex-proxy/ui'
+import { ZButton, ZEmpty, ZIconButton } from '@codex-proxy/ui'
 import { ChevronRight, History, Layers, LoaderCircle, Pause, Play, Square, X } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useDesk } from '../desk'
 import { duration, efforts, jobTime, questionLabel, statuses, topics } from '../display'
 import ResultTag from './ResultTag.vue'
 
-defineProps<{ popup?: boolean }>()
+defineProps<{ jobId?: number }>()
 const desk = useDesk()
+const list = useTemplateRef('list')
 const paused = computed(() => desk.snapshot?.paused ?? false)
 const confirm = ref<{ action: Action, label: string }>()
 const queued = computed(() => desk.pending.filter(job => job.status === 'queued'))
@@ -17,6 +18,10 @@ const hasMultiple = computed(() => desk.pending[0]?.batch !== desk.pending.at(-1
 const latest = computed(() => desk.history.slice(0, desk.pending.length > 2
   ? 3
   : 4))
+
+onMounted(() => {
+  list.value?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+})
 
 function requestCancel(job: Job) {
   const action: Action = { action: 'cancel', id: job.id }
@@ -73,8 +78,8 @@ watch(() => desk.snapshot?.revision, () => {
 </script>
 
 <template>
-  <ZCard id="queue" padding="compact" class="cp-scrollbar flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto" :class="{ popup }" aria-labelledby="queue-title">
-    <p v-if="popup && (desk.actionError || desk.syncError)" class="text-z-sm wrap-anywhere text-z-error-text" role="alert">
+  <section id="queue" class="flex min-w-0 flex-col gap-3" aria-labelledby="queue-title">
+    <p v-if="desk.actionError || desk.syncError" class="text-z-sm wrap-anywhere text-z-error-text" role="alert">
       {{ desk.actionError || desk.syncError }}
     </p>
     <section>
@@ -123,8 +128,8 @@ watch(() => desk.snapshot?.revision, () => {
         <p v-else-if="active > desk.concurrency" class="mb-2 rounded-z bg-z-fill-alter px-3 py-2 text-z-sm text-z-text-secondary">
           并行数已调至 {{ desk.concurrency }}，已启动的测试会继续完成
         </p>
-        <ol class="cp-scrollbar space-y-1.5 overflow-y-auto">
-          <li v-for="(job, index) in desk.pending" :key="job.id">
+        <ol ref="list" class="cp-scrollbar space-y-1.5 overflow-y-auto">
+          <li v-for="(job, index) in desk.pending" :key="job.id" :aria-current="job.id === jobId || undefined">
             <div v-if="hasMultiple && job.batch !== desk.pending[index - 1]?.batch" class="flex items-center justify-between px-1 text-z-sm text-z-text-secondary">
               <span>批次 #{{ job.batch }}</span>
               <ZButton size="small" variant="link" :aria-label="`停止批次 #${job.batch}`" :disabled="!!desk.busy" @click="cancelBatch(job.batch)">
@@ -170,7 +175,7 @@ watch(() => desk.snapshot?.revision, () => {
         <h2 id="recent-title" class="section-title">
           最近结果
         </h2>
-        <ZButton :id="popup ? undefined : 'view-history'" variant="link" size="small" type="primary" @click="desk.navigate('history')">
+        <ZButton variant="link" size="small" type="primary" @click="desk.navigate('history')">
           全部记录 <ChevronRight :size="14" aria-hidden="true" />
         </ZButton>
       </header>
@@ -195,15 +200,10 @@ watch(() => desk.snapshot?.revision, () => {
         </button>
       </div>
     </section>
-  </ZCard>
+  </section>
 </template>
 
 <style scoped>
-#queue.popup {
-  padding: 0;
-  box-shadow: none;
-  background: none;
-}
 .section-title {
   font-size: 1.05rem;
 }
@@ -217,9 +217,7 @@ header :deep(button) {
 ol {
   max-height: 19rem;
 }
-@media (min-width: 880px) {
-  ol {
-    max-height: clamp(9rem, var(--plugin-viewport-height, 100dvh) - 40rem, 14rem);
-  }
+li[aria-current='true'] > div:last-child {
+  box-shadow: inset 0 0 0 1px var(--z-color-primary);
 }
 </style>

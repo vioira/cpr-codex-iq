@@ -6,11 +6,6 @@ import { accountSubtitle, efforts, questionLabel } from '../display'
 
 defineEmits<{ close: [], confirm: [] }>()
 const desk = useDesk()
-const accounts = computed(() => {
-  const byId = new Map(desk.accounts.map(a => [a.id, a]))
-  return desk.selection.map(id => byId.get(id)!)
-})
-const keyName = computed(() => desk.keys.find(k => k.id === desk.clientKeyId)?.name)
 const submitting = computed(() => desk.busy === 'submit')
 </script>
 
@@ -21,18 +16,18 @@ const submitting = computed(() => desk.busy === 'submit')
   >
     <div class="grid gap-1 wrap-anywhere max-[492px]:pl-5">
       <p class="font-bold">
-        {{ questionLabel(desk) }} · {{ accounts.length }} 个账号，预计 {{ desk.estimated }} 次请求
+        {{ questionLabel(desk) }} · {{ desk.selection.length }} 个账号，预计 {{ desk.estimated }} 次请求
       </p>
       <p class="flex flex-wrap gap-x-3 text-z-sm text-z-text-secondary">
         <span>{{ desk.model }} · {{ efforts[desk.effort] }}</span>
-        <span>队列并行数 {{ desk.concurrency }}，按勾选顺序启动</span>
+        <span>队列并行数 {{ desk.concurrency }}，按以下顺序启动</span>
       </p>
       <p class="text-z-sm text-z-text-secondary">
-        请求会计入「{{ keyName }}」的密钥用量
+        请求会计入「{{ desk.keyName }}」的密钥用量
       </p>
     </div>
-    <ol class="mt-3 divide-y divide-z-border-secondary rounded-z-lg bg-z-fill-alter px-3 max-[492px]:pl-5" aria-label="勾选顺序">
-      <li v-for="(a, i) in accounts" :key="a.id" class="flex items-center gap-2 py-2">
+    <ol class="mt-3 divide-y divide-z-border-secondary rounded-z-lg bg-z-fill-alter px-3 max-[492px]:pl-5" aria-label="启动顺序">
+      <li v-for="(a, i) in desk.selectedAccounts" :key="a.id" class="flex items-center gap-2 py-2">
         <span class="count shrink-0 tabular-nums">{{ i + 1 }}</span>
         <div class="min-w-0 wrap-anywhere">
           <span class="block font-bold">{{ a.name || a.id }}</span>
@@ -48,7 +43,7 @@ const submitting = computed(() => desk.busy === 'submit')
         返回
       </ZButton>
       <ZButton id="batch-confirm" type="primary" :disabled="!desk.canStart" :loading="submitting" @click="$emit('confirm')">
-        确认{{ desk.pending.length ? '加入' : '开始' }} {{ accounts.length }} 个
+        确认{{ desk.pending.length ? '加入' : '开始' }} {{ desk.selection.length }} 个
       </ZButton>
     </template>
   </ZDialog>
