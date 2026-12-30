@@ -276,7 +276,7 @@ onUnmounted(() => generation++)
         </div>
         <p class="note">
           <template v-if="spec.question === 'fingerprint'">
-            用首次三轮有效、第一名概率 ≥ 80% 的结果作基准。连续出现同一高概率新模型时提示变化，仅供参考。
+            三轮有效且第一名概率 ≥ 80% 时，推测的 GPT 版本低于请求版本就立即标记「疑似降智」，不计入基准。其余符合条件的结果以首次为基准，连续 {{ consecutive }} 次出现同一新模型时提示「疑似模型变化」。
           </template>
           <template v-else-if="spec.question === 'pelican'">
             保存生成的 SVG，需人工查看绘制效果。

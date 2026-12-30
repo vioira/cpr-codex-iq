@@ -173,7 +173,8 @@ impl Queue {
             let _guard = self.changes.lock().await;
             self.live().clear();
             let (mut ledger, version) = store.load().await?;
-            if ledger.interrupt() {
+            let repaired = ledger.patrol.repair_fingerprint_baselines();
+            if ledger.interrupt() || repaired {
                 store.commit(&mut ledger, version).await?;
             }
         }

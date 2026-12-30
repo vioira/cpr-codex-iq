@@ -295,6 +295,171 @@ fn alarms_are_per_plan_and_recovery_needs_a_passing_result() {
     assert_eq!(l.patrol.history.len(), 8);
 }
 
+fn fingerprint(model: &str, probability: f64) -> Report {
+    let mut report = Report::new(1);
+    report.verdict = Some(Verdict::Fingerprint);
+    report.fingerprint = Some(Fingerprint {
+        decision: Decision::Scored,
+        results: vec![AnalysisResult {
+            model: model.into(),
+            display_name: model.into(),
+            family: String::new(),
+            family_name: String::new(),
+            score: 1.0,
+            probability: Some(probability),
+        }],
+        counts: Vec::new(),
+        used: 3,
+        built_at: String::new(),
+    });
+    report
+}
+
+fn record_fingerprint(ledger: &mut Ledger, at: u64, model: &str, probability: f64) {
+    start(ledger, &["a"], at);
+    finish_fingerprint(ledger, at, model, probability);
+}
+
+fn finish_fingerprint(ledger: &mut Ledger, at: u64, model: &str, probability: f64) {
+    let id = ledger.next_ready().unwrap().start().id;
+    let mut job = ledger.take_active(id).unwrap();
+    job.status = Status::Completed;
+    job.finished_at = Some(at);
+    let mut report = fingerprint(model, probability);
+    report.id = id;
+    report.summarize(&mut job, true);
+    ledger.patrol.record(job, Some(&report));
+}
+
+#[test]
+fn lower_gpt_fingerprint_alerts_immediately_without_becoming_the_baseline() {
+    let mut cfg = config();
+    cfg.spec.question = Question::Fingerprint;
+    cfg.spec.model = "gpt-6.3-astra".into();
+    cfg.consecutive = 10;
+    cfg.daily_limit = 30;
+    let mut ledger = patrol(cfg, &["a"]);
+    for (index, (model, prob, expected)) in [
+        ("gpt-5.6-luna", 0.79, Health::Review),
+        ("gpt-5.6-luna", 0.80, Health::Degraded),
+        ("gpt-5.6-luna", 0.99, Health::Degraded),
+        ("gpt-6.3-astra", 0.99, Health::Recovered),
+        ("gpt-6.2-astra", 0.99, Health::Degraded),
+        ("gpt-6.3-astra", 0.99, Health::Recovered),
+        ("gpt-6.3-astra", 0.99, Health::Normal),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        record_fingerprint(&mut ledger, NOW + index as u64, model, prob);
+        let plan = &ledger.patrol.plans[0];
+        assert_eq!(ledger.patrol.history[0].health, expected);
+        assert_eq!(
+            plan.last.as_ref().unwrap().alarms,
+            usize::from(expected.alarm())
+        );
+        let member = &plan.members[0];
+        assert_eq!(member.recent[0], expected);
+        assert_eq!(
+            member.baseline.as_deref(),
+            (index >= 3).then_some("gpt-6.3-astra")
+        );
+    }
+}
+
+#[test]
+fn legacy_lower_baseline_is_repaired_once_in_history_badges_and_run() {
+    let mut cfg = config();
+    cfg.spec.question = Question::Fingerprint;
+    cfg.spec.model = "gpt-5.6-luna".into();
+    let mut ledger = patrol(cfg, &["a"]);
+    record_fingerprint(&mut ledger, NOW, "gpt-5.6-luna", 0.99);
+    record_fingerprint(&mut ledger, NOW + 1, "gpt-5.6-luna", 0.75);
+    record_fingerprint(&mut ledger, NOW + 2, "gpt-5.6-luna", 0.98);
+
+    // 模拟旧版请求 Astra 却将 Luna 记为正常基准。最早一条属于先前的 Luna 配置。
+    let patrol = &mut ledger.patrol;
+    let plan = &mut patrol.plans[0];
+    plan.config.spec.model = "gpt-6.3-astra".into();
+    Arc::make_mut(&mut plan.members)[0].recent.pop_back();
+    for entry in patrol.history.iter_mut().take(2) {
+        entry.job.spec = plan.config.spec.clone();
+    }
+    plan.dirty = false;
+    patrol.history_dirty = false;
+    assert!(patrol.repair_fingerprint_baselines());
+    assert!(!patrol.repair_fingerprint_baselines());
+    let plan = &patrol.plans[0];
+    assert!(plan.dirty && patrol.history_dirty);
+    assert_eq!(plan.last.as_ref().unwrap().alarms, 1);
+    assert_eq!(plan.used, 9);
+    assert_eq!(patrol.history[0].health, Health::Degraded);
+    assert_eq!(patrol.history[1].health, Health::Review);
+    assert_eq!(patrol.history[2].health, Health::Normal);
+    assert_eq!(plan.members[0].baseline, None);
+    assert_eq!(plan.members[0].recent, [Health::Degraded, Health::Review]);
+    let view = crate::views::Views::default().publish(&ledger, 1);
+    assert_eq!(view.patrol.badges["a"].health, Some(Health::Degraded));
+    assert_eq!(view.patrol.stats.alarms, 1);
+    record_fingerprint(&mut ledger, NOW + 3, "gpt-6.3-astra", 0.99);
+    assert_eq!(ledger.patrol.history[0].health, Health::Recovered);
+}
+
+#[test]
+fn baseline_repair_counts_only_the_last_run_even_when_history_has_wrapped() {
+    let mut cfg = config();
+    cfg.spec.question = Question::Fingerprint;
+    cfg.spec.model = "gpt-5.6-luna".into();
+    cfg.daily_limit = 3 * (HISTORY + 2);
+    let ids: Vec<_> = (0..HISTORY + 2).map(|i| i.to_string()).collect();
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    let mut ledger = patrol(cfg, &ids);
+    ledger
+        .start_patrol(1, Ok(accounts(&ids)), Some(ids[0]), NOW)
+        .unwrap();
+    ledger.fill_patrol(NOW);
+    finish_fingerprint(&mut ledger, NOW, "gpt-5.6-luna", 0.99);
+    // 第二轮只够测其余 101 个账号，第一轮的结果和第二轮首条都已被挤出历史。
+    start(&mut ledger, &ids, NOW + 1);
+    while !ledger.pending.is_empty() {
+        finish_fingerprint(&mut ledger, NOW + 1, "gpt-5.6-luna", 0.99);
+        ledger.fill_patrol(NOW + 1);
+    }
+    let patrol = &mut ledger.patrol;
+    let plan = &mut patrol.plans[0];
+    plan.config.spec.model = "gpt-6.3-astra".into();
+    for entry in &mut patrol.history {
+        entry.job.spec = plan.config.spec.clone();
+    }
+    assert!(patrol.repair_fingerprint_baselines());
+    let plan = &patrol.plans[0];
+    assert_eq!(plan.last.as_ref().unwrap().alarms, HISTORY + 1);
+    assert!(plan.members.iter().all(|m| m.recent[0] == Health::Degraded));
+    assert!(patrol.history.iter().all(|e| e.health == Health::Degraded));
+}
+
+#[test]
+fn fingerprint_downgrade_compares_numeric_gpt_versions_only() {
+    for (requested, inferred, expected) in [
+        ("gpt-6.10-astra", "gpt-6.3-astra", Health::Degraded),
+        ("gpt-6.3-astra", "gpt-6.10-astra", Health::Normal),
+        ("gpt-6.3-astra", "gpt-6-luna", Health::Degraded),
+        ("gpt-6.2-astra", "gpt-6.2-sol", Health::Normal),
+        ("gpt-6.3-astra", "claude-opus-5", Health::Normal),
+        ("custom-alias", "gpt-5.6-luna", Health::Normal),
+    ] {
+        let mut cfg = config();
+        cfg.spec.question = Question::Fingerprint;
+        cfg.spec.model = requested.into();
+        let mut ledger = patrol(cfg, &["a"]);
+        record_fingerprint(&mut ledger, NOW, inferred, 0.99);
+        assert_eq!(
+            ledger.patrol.history[0].health, expected,
+            "{requested} / {inferred}"
+        );
+    }
+}
+
 #[test]
 fn fingerprint_change_requires_repeated_same_confident_model() {
     let mut cfg = config();
@@ -311,22 +476,7 @@ fn fingerprint_change_requires_repeated_same_confident_model() {
         ("c", 0.85, Health::ModelChanged),
         ("b", 0.85, Health::Recovered),
     ] {
-        let mut report = Report::new(1);
-        report.verdict = Some(Verdict::Fingerprint);
-        report.fingerprint = Some(Fingerprint {
-            decision: Decision::Scored,
-            results: vec![AnalysisResult {
-                model: model.into(),
-                display_name: model.into(),
-                family: String::new(),
-                family_name: String::new(),
-                score: 1.0,
-                probability: Some(prob),
-            }],
-            counts: Vec::new(),
-            used: 3,
-            built_at: String::new(),
-        });
+        let report = fingerprint(model, prob);
         assert_eq!(member.observe(&cfg, &job, Some(&report)), expected);
     }
     assert_eq!(member.baseline.as_deref(), Some("b"));
